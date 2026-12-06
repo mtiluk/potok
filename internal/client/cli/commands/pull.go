@@ -57,7 +57,10 @@ func NewPullCmd() *cobra.Command {
 				return errors.New(color.RedString("Vault %q has not been pushed to the server yet", name))
 			}
 
-			key := crypto.DeriveKey([]byte(passphrase), remote.KDFSalt)
+			key, err := crypto.DeriveKey([]byte(passphrase), remote.KDFSalt, remote.KDFParams())
+			if err != nil {
+				return errors.New(color.RedString("Refusing the server's key derivation settings for vault %q: %v", name, err))
+			}
 
 			manifestCiphertext, found, err := client.FetchManifest(name)
 			if err != nil {

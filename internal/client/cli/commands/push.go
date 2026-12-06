@@ -55,7 +55,10 @@ func NewPushCmd() *cobra.Command {
 				return err
 			}
 
-			key := crypto.DeriveKey([]byte(passphrase), remote.KDFSalt)
+			key, err := crypto.DeriveKey([]byte(passphrase), remote.KDFSalt, remote.KDFParams())
+			if err != nil {
+				return errors.New(color.RedString("Refusing the server's key derivation settings for vault %q: %v", name, err))
+			}
 
 			files, err := vault.ScanVault(v.Path)
 			if err != nil {
