@@ -15,6 +15,15 @@ import (
 
 const kdfSaltLen = 16
 
+// Argon2id parameters given to new vaults: the RFC 9106 second recommended
+// option (t=3, m=64 MiB, p=4). Vaults keep the parameters they were created
+// with, because changing them changes the derived key.
+const (
+	defaultKDFTime      = 3
+	defaultKDFMemoryKiB = 64 * 1024
+	defaultKDFThreads   = 4
+)
+
 var ErrUserExists = fmt.Errorf("user already exists")
 var ErrUserNotFound = fmt.Errorf("user not found")
 var ErrVaultNotFound = fmt.Errorf("vault not found")
@@ -27,22 +36,26 @@ type Store struct {
 }
 
 type Vault struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	KDFSalt   []byte    `json:"kdf_salt"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	KDFSalt []byte `json:"kdf_salt"`
+	// Argon2id parameters the client must use with KDFSalt.
+	KDFTime      uint32    `json:"kdf_time"`
+	KDFMemoryKiB uint32    `json:"kdf_memory_kib"`
+	KDFThreads   uint8     `json:"kdf_threads"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 type User struct {
-	ID           string    `json:"id"`
-	Email        string    `json:"email"`
-	PasswordHash string    `json:"-"`
-	IsAdmin      bool      `json:"is_admin"`
+	ID           string `json:"id"`
+	Email        string `json:"email"`
+	PasswordHash string `json:"-"`
+	IsAdmin      bool   `json:"is_admin"`
 	// APIKey holds the plaintext key only on the User that CreateUser returns,
 	// so it can be shown once. The database stores only its hash.
-	APIKey       string    `json:"-"`
-	CreatedAt    time.Time `json:"created_at"`
+	APIKey    string    `json:"-"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type Blob struct {
@@ -89,19 +102,22 @@ func (s *Store) CreateVault(ctx context.Context, userID, name string) (Vault, er
 	}
 
 	vault := Vault{
-		ID:        uuid.NewString(),
-		Name:      name,
-		KDFSalt:   salt,
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
+		ID:           uuid.NewString(),
+		Name:         name,
+		KDFSalt:      salt,
+		KDFTime:      defaultKDFTime,
+		KDFMemoryKiB: defaultKDFMemoryKiB,
+		KDFThreads:   defaultKDFThreads,
+		CreatedAt:    time.Now(),
+		UpdatedAt:    time.Now(),
 	}
 
 	err := s.db.QueryRowContext(ctx, `
-		INSERT INTO vaults (id, user_id, name, kdf_salt, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO vaults (id, user_id, name, kdf_salt, kdf_time, kdf_memory_kib, kdf_threads, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		ON CONFLICT (user_id, name) DO NOTHING
 		RETURNING id`,
-		vault.ID, userID, name, vault.KDFSalt, vault.CreatedAt, vault.UpdatedAt,
+		vault.ID, userID, name, vault.KDFSalt, vault.KDFTime, vault.KDFMemoryKiB, vault.KDFThreads, vault.CreatedAt, vault.UpdatedAt,
 	).Scan(&vault.ID)
 
 	if err != nil {
@@ -117,7 +133,7 @@ func (s *Store) CreateVault(ctx context.Context, userID, name string) (Vault, er
 func (s *Store) VaultByName(ctx context.Context, userID, name string) (Vault, error) {
 	var vault Vault
 
-	err := s.db.QueryRowContext(ctx, "SELECT id, name, kdf_salt, created_at, updated_at FROM vaults WHERE user_id = $1 AND name = $2", userID, name).Scan(&vault.ID, &vault.Name, &vault.KDFSalt, &vault.CreatedAt, &vault.UpdatedAt)
+	err := s.db.QueryRowContext(ctx, "SELECT id, name, kdf_salt, kdf_time, kdf_memory_kib, kdf_threads, created_at, updated_at FROM vaults WHERE user_id = $1 AND name = $2", userID, name).Scan(&vault.ID, &vault.Name, &vault.KDFSalt, &vault.KDFTime, &vault.KDFMemoryKiB, &vault.KDFThreads, &vault.CreatedAt, &vault.UpdatedAt)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return Vault{}, ErrVaultNotFound
@@ -130,7 +146,7 @@ func (s *Store) VaultByName(ctx context.Context, userID, name string) (Vault, er
 }
 
 func (s *Store) ListVaults(ctx context.Context, userID string) ([]Vault, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id, name, kdf_salt, created_at, updated_at FROM vaults WHERE user_id = $1", userID)
+	rows, err := s.db.QueryContext(ctx, "SELECT id, name, kdf_salt, kdf_time, kdf_memory_kib, kdf_threads, created_at, updated_at FROM vaults WHERE user_id = $1", userID)
 	if err != nil {
 		return []Vault{}, fmt.Errorf("store: list vaults: %w", err)
 	}
@@ -140,7 +156,7 @@ func (s *Store) ListVaults(ctx context.Context, userID string) ([]Vault, error) 
 
 	for rows.Next() {
 		var vault Vault
-		if err := rows.Scan(&vault.ID, &vault.Name, &vault.KDFSalt, &vault.CreatedAt, &vault.UpdatedAt); err != nil {
+		if err := rows.Scan(&vault.ID, &vault.Name, &vault.KDFSalt, &vault.KDFTime, &vault.KDFMemoryKiB, &vault.KDFThreads, &vault.CreatedAt, &vault.UpdatedAt); err != nil {
 			return []Vault{}, fmt.Errorf("store: list vaults: %w", err)
 		}
 		vaults = append(vaults, vault)

@@ -254,3 +254,43 @@ func TestDeleteVaultScopedToUser(t *testing.T) {
 		t.Errorf("userA's vault should still exist after userB's delete attempt, got: %v", err)
 	}
 }
+
+func TestCreateVaultUsesDefaultKDFParams(t *testing.T) {
+	s := newTestStore(t)
+	user := seedUser(t, s, "a@example.com")
+
+	if _, err := s.CreateVault(context.Background(), user.ID, "notes"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.VaultByName(context.Background(), user.ID, "notes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.KDFTime != defaultKDFTime || got.KDFMemoryKiB != defaultKDFMemoryKiB || got.KDFThreads != defaultKDFThreads {
+		t.Errorf("KDF params = t=%d m=%d p=%d, want t=%d m=%d p=%d",
+			got.KDFTime, got.KDFMemoryKiB, got.KDFThreads, defaultKDFTime, defaultKDFMemoryKiB, defaultKDFThreads)
+	}
+}
+
+func TestLegacyVaultKeepsOriginalKDFParams(t *testing.T) {
+	s := newTestStore(t)
+	user := seedUser(t, s, "a@example.com")
+
+	// A vault row as it looked before migration 0005: no KDF columns given,
+	// so the column defaults apply.
+	if _, err := s.db.Exec(
+		`INSERT INTO vaults (id, user_id, name, kdf_salt) VALUES ('legacy', ?, 'old', ?)`,
+		user.ID, bytes.Repeat([]byte{1}, kdfSaltLen),
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.VaultByName(context.Background(), user.ID, "old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.KDFTime != 1 || got.KDFMemoryKiB != 2*1024*1024 || got.KDFThreads != 4 {
+		t.Errorf("legacy KDF params = t=%d m=%d p=%d, want t=1 m=2097152 p=4",
+			got.KDFTime, got.KDFMemoryKiB, got.KDFThreads)
+	}
+}

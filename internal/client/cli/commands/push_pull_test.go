@@ -76,7 +76,10 @@ func pushVault(t *testing.T, client *transport.Client, vaultName, vaultPath, pas
 		t.Fatalf("GetOrCreateVault: %v", err)
 	}
 
-	key := crypto.DeriveKey([]byte(passphrase), remote.KDFSalt)
+	key, err := crypto.DeriveKey([]byte(passphrase), remote.KDFSalt, remote.KDFParams())
+	if err != nil {
+		t.Fatalf("DeriveKey: %v", err)
+	}
 
 	files, err := vault.ScanVault(vaultPath)
 	if err != nil {
@@ -129,7 +132,10 @@ func pullVault(client *transport.Client, vaultName, destPath, passphrase string)
 		return errNotPushed
 	}
 
-	key := crypto.DeriveKey([]byte(passphrase), remote.KDFSalt)
+	key, err := crypto.DeriveKey([]byte(passphrase), remote.KDFSalt, remote.KDFParams())
+	if err != nil {
+		return err
+	}
 
 	manifestCiphertext, found, err := client.FetchManifest(vaultName)
 	if err != nil {

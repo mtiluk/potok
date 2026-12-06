@@ -10,14 +10,24 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/mtiluk/potok/internal/client/crypto"
 )
 
 type Vault struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	KDFSalt   []byte    `json:"kdf_salt"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID           string    `json:"id"`
+	Name         string    `json:"name"`
+	KDFSalt      []byte    `json:"kdf_salt"`
+	KDFTime      uint32    `json:"kdf_time"`
+	KDFMemoryKiB uint32    `json:"kdf_memory_kib"`
+	KDFThreads   uint8     `json:"kdf_threads"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+// KDFParams returns the Argon2id settings the vault's key is derived with.
+func (v Vault) KDFParams() crypto.KDFParams {
+	return crypto.KDFParams{Time: v.KDFTime, MemoryKiB: v.KDFMemoryKiB, Threads: v.KDFThreads}
 }
 
 var ErrConflict = errors.New("manifest changed on the server since the last push - pull first, then push again")
