@@ -401,6 +401,37 @@ func TestDeleteVaultEndpoint(t *testing.T) {
 	})
 }
 
+func TestRegisterResponseOmitsPasswordHash(t *testing.T) {
+	handler := NewHandler(newTestStore(t), newTestBlobStore(t))
+
+	req := httptest.NewRequest(http.MethodPost, "/register", strings.NewReader(`{"email":"a@example.com","password":"hunter2"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.Register(rec, req)
+
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected status code %d, got %d (body: %s)", http.StatusCreated, rec.Code, rec.Body.String())
+	}
+
+	body := rec.Body.String()
+	if strings.Contains(body, "password_hash") || strings.Contains(body, "$2a$") {
+		t.Fatalf("response leaks the password hash: %s", body)
+	}
+
+	var got map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("response is not JSON: %v (body: %s)", err, body)
+	}
+	for _, field := range []string{"id", "email", "api_key", "created_at"} {
+		if v, ok := got[field]; !ok || v == "" {
+			t.Errorf("response is missing %q: %s", field, body)
+		}
+	}
+	if len(got) != 4 {
+		t.Errorf("response has unexpected fields: %s", body)
+	}
+}
+
 func TestRegisterEndpoint(t *testing.T) {
 	tests := []struct {
 		name       string

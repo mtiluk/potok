@@ -37,7 +37,7 @@ type Vault struct {
 type User struct {
 	ID           string    `json:"id"`
 	Email        string    `json:"email"`
-	PasswordHash string    `json:"password_hash"`
+	PasswordHash string    `json:"-"`
 	IsAdmin      bool      `json:"is_admin"`
 	APIKey       string    `json:"api_key"`
 	CreatedAt    time.Time `json:"created_at"`
