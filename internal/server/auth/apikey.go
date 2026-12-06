@@ -2,7 +2,9 @@ package auth
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 )
 
@@ -17,4 +19,12 @@ func GenerateAPIKey() (key string, err error) {
 	}
 	key = Prefix + base64.RawURLEncoding.EncodeToString(raw)
 	return key, nil
+}
+
+// HashAPIKey returns the hex SHA-256 of an API key. Keys are 256 bits of
+// random data, so a fast unsalted hash is enough: there is nothing to
+// brute-force, and a deterministic hash lets the server look a key up by index.
+func HashAPIKey(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:])
 }
