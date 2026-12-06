@@ -37,7 +37,14 @@ func (h *Handler) PutManifest(w http.ResponseWriter, r *http.Request) {
 		Ciphertext         string `json:"ciphertext"`
 	}
 
+	if !limitBody(w, r, h.maxManifest()) {
+		return
+	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		if isTooLarge(err) {
+			http.Error(w, "manifest too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, "malformed request", http.StatusBadRequest)
 		return
 	}

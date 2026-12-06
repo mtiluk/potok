@@ -38,9 +38,16 @@ func (h *Handler) PutBlob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !limitBody(w, r, h.maxBlob()) {
+		return
+	}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		if isTooLarge(err) {
+			http.Error(w, "blob too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, "failed to read request body", http.StatusBadRequest)
 		return
 	}
 
