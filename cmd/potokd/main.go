@@ -52,5 +52,5 @@ func main() {
 	nethttp.Handle("PUT /vaults/{name}/manifest", handler.APIKeyAuth(nethttp.HandlerFunc(handler.PutManifest)))
 	nethttp.Handle("GET /vaults/{name}/manifest", handler.APIKeyAuth(nethttp.HandlerFunc(handler.GetManifest)))
 	nethttp.Handle("GET /me", handler.APIKeyAuth(nethttp.HandlerFunc(handler.Me)))
-	log.Fatal(nethttp.ListenAndServe(cfg.Addr, nil))
+	log.Fatal(httpapi.NewServer(cfg.Addr, nethttp.DefaultServeMux).ListenAndServe())
 }

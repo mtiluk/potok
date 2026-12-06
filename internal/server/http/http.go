@@ -29,6 +29,11 @@ type Store interface {
 type Handler struct {
 	store     Store
 	blobStore blobstore.Store
+
+	// Body size limits; zero means the Default* value in limits.go.
+	maxJSONBytes     int64
+	maxManifestBytes int64
+	maxBlobBytes     int64
 }
 
 func NewHandler(s Store, bs blobstore.Store) *Handler {
@@ -67,8 +72,15 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		Password string `json:"password"`
 	}
 
+	if !limitBody(w, r, h.maxJSON()) {
+		return
+	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		if isTooLarge(err) {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, "malformed request", http.StatusBadRequest)
 		return
 	}
 
@@ -116,7 +128,14 @@ func (h *Handler) CreateVault(w http.ResponseWriter, r *http.Request) {
 		Name string `json:"name"`
 	}
 
+	if !limitBody(w, r, h.maxJSON()) {
+		return
+	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		if isTooLarge(err) {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, "Malformed request", http.StatusBadRequest)
 		return
 	}
