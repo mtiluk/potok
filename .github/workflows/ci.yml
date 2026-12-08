@@ -25,3 +25,60 @@ jobs:
       - run: go vet ./...
 
       - run: go test ./...
+
+  container:
+    name: container image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t potok-server:ci .
+
+      - name: Start the container hardened, as in docker-compose.yml
+        run: |
+          docker run -d --name potok -p 127.0.0.1:8080:8080 \
+            -v potok-data:/data --read-only --tmpfs /tmp \
+            --cap-drop ALL --security-opt no-new-privileges:true \
+            potok-server:ci
+
+      - name: Wait until healthy
+        run: |
+          for i in $(seq 1 30); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' potok)
+            echo "health: $status"
+            [ "$status" = healthy ] && exit 0
+            sleep 2
+          done
+          docker logs potok
+          exit 1
+
+      - name: Register the first account and use the API
+        run: |
+          key=$(curl -sf -X POST http://127.0.0.1:8080/register \
+            -H 'Content-Type: application/json' \
+            -d '{"email":"ci@example.invalid","password":"ci-password-123"}' | jq -r .api_key)
+          curl -sf -X POST http://127.0.0.1:8080/vaults -H "Authorization: Bearer $key" \
+            -H 'Content-Type: application/json' -d '{"name":"notes"}'
+          echo
+          curl -sf http://127.0.0.1:8080/vaults -H "Authorization: Bearer $key" | jq -e 'length == 1'
+
+      - name: Data survives a restart
+        run: |
+          docker restart potok
+          for i in $(seq 1 30); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' potok)" = healthy ] && break
+            sleep 2
+          done
+          # Registration is closed once the admin exists, so this proves the
+          # database was kept.
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8080/register \
+            -H 'Content-Type: application/json' \
+            -d '{"email":"other@example.invalid","password":"ci-password-123"}')
+          test "$code" = 403
+
+      - name: Stops gracefully
+        run: |
+          docker stop -t 40 potok
+          test "$(docker inspect -f '{{.State.ExitCode}}' potok)" = 0
+          docker logs potok 2>&1 | grep -q 'INFO Stopped'

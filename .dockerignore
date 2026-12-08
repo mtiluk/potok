@@ -1,0 +1,12 @@
+# Only cmd/, internal/, migrations/ and go.mod/go.sum are needed to build.
+.git
+.github
+web
+**/node_modules
+*.db
+*.db-*
+.env
+.env.*
+Dockerfile
+docker-compose.yml
+README.md

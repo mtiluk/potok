@@ -37,7 +37,33 @@ For more detail, check out the [Potok Docs](https://potok-docs.vercel.app/).
 
 ## Running the server
 
-### Build
+### With Docker
+
+```bash
+git clone https://github.com/mtiluk/potok.git
+cd potok
+docker compose up -d
+```
+
+This builds a small image (about 20 MB) and starts the server on port 8080.
+- **Base:** distroless, static binary, no shell.
+- **Hardening:** it runs as an unprivileged user on a read-only filesystem with all capabilities dropped.
+- **Data:** the database and the encrypted blobs live in the `potok-data` volume. Back that volume up.
+- **Port:** set `POTOK_PORT` to publish on a different host port, e.g. `POTOK_PORT=9000 docker compose up -d`.
+- **Open registration:** set `ALLOW_REGISTRATION` in `docker-compose.yml` to `"true"`.
+- **Health:** Docker checks it with `potokd healthcheck`, so `docker ps` shows whether it is healthy.
+- **Stopping:** `docker compose down` gives in-flight uploads up to 30 seconds to finish.
+
+Without compose:
+
+```bash
+docker build -t potok-server .
+docker run -d --name potok -p 8080:8080 -v potok-data:/data --restart unless-stopped potok-server
+```
+
+Then create the admin account as described under [Create accounts](#create-accounts).
+
+### Build from source
 
 ```bash
 go install github.com/mtiluk/potok/cmd/potokd@latest
@@ -47,7 +73,7 @@ Building from source needs Go 1.25 or newer.
 
 ### Configure
 
-The server reads its settings from environment variables, or from a `.env` file in its working directory:
+When running from source, the server reads its settings from environment variables, or from a `.env` file in its working directory:
 
 | Variable | Required | Description |
 |---|---|---|
