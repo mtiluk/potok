@@ -22,7 +22,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "LoadConfig() error: %v\n", err)
 		os.Exit(1)
 	}
-	slog.Info("Config loaded successfully", "addr", cfg.Addr, "dataDir", cfg.DataDir, "databaseURL", cfg.DatabaseURL)
+	slog.Info("Config loaded successfully", "addr", cfg.Addr, "dataDir", cfg.DataDir, "databaseURL", cfg.DatabaseURL, "allowRegistration", cfg.AllowRegistration)
 
 	conn, err := store.Open(context.Background(), cfg.DatabaseURL)
 	if err != nil {
@@ -41,6 +41,7 @@ func main() {
 
 	slog.Info("Starting HTTP server")
 	handler := httpapi.NewHandler(conn, *blobstore.New(cfg.DataDir))
+	handler.SetOpenRegistration(cfg.AllowRegistration)
 	nethttp.HandleFunc("GET /health", handler.Health)
 	nethttp.HandleFunc("POST /register", handler.Register)
 	nethttp.Handle("POST /vaults", handler.APIKeyAuth(nethttp.HandlerFunc(handler.CreateVault)))

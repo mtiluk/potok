@@ -29,6 +29,9 @@ type Vault struct {
 	Path         string     `json:"path"`
 	RemoteID     string     `json:"remote_id,omitempty"`
 	LastSyncedAt *time.Time `json:"last_synced_at,omitempty"`
+	// ManifestGeneration is the newest manifest generation this device has
+	// pushed or pulled. A server offering anything older is refused.
+	ManifestGeneration int64 `json:"manifest_generation,omitempty"`
 }
 
 func Dir() (string, error) {

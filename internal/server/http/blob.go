@@ -34,7 +34,7 @@ func (h *Handler) PutBlob(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		internalError(w, r, err)
 		return
 	}
 
@@ -59,7 +59,7 @@ func (h *Handler) PutBlob(w http.ResponseWriter, r *http.Request) {
 
 	exists, err := h.store.HasBlob(r.Context(), vault.ID, blobID)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		internalError(w, r, err)
 		return
 	}
 	if exists {
@@ -68,12 +68,12 @@ func (h *Handler) PutBlob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.blobStore.Put(vault.ID, blobID, bytes.NewReader(body)); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		internalError(w, r, err)
 		return
 	}
 
 	if err := h.store.PutBlob(r.Context(), vault.ID, blobID, int64(len(body))); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		internalError(w, r, err)
 		return
 	}
 
@@ -102,7 +102,7 @@ func (h *Handler) GetBlob(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		internalError(w, r, err)
 		return
 	}
 
@@ -113,14 +113,14 @@ func (h *Handler) GetBlob(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		internalError(w, r, err)
 		return
 	}
 	defer blob.Close()
 
 	w.Header().Set("Content-Type", "application/octet-stream")
 	if _, err := io.Copy(w, blob); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		internalError(w, r, err)
 		return
 	}
 }

@@ -1,18 +1,15 @@
 package commands
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
+	"time"
 
 	"github.com/fatih/color"
 	"github.com/mtiluk/potok/internal/client/config"
 	"github.com/mtiluk/potok/internal/client/crypto"
 	"github.com/mtiluk/potok/internal/client/secrets"
 	"github.com/mtiluk/potok/internal/client/transport"
-	"github.com/mtiluk/potok/internal/protocol"
 	"github.com/spf13/cobra"
 )
 
@@ -62,46 +59,23 @@ func NewPullCmd() *cobra.Command {
 				return errors.New(color.RedString("Refusing the server's key derivation settings for vault %q: %v", name, err))
 			}
 
-			manifestCiphertext, found, err := client.FetchManifest(name)
-			if err != nil {
-				return err
-			}
-			if !found {
+			generation, count, err := pullVaultFiles(client, name, v.Path, key, v.ManifestGeneration)
+			if errors.Is(err, errNoManifest) {
 				fmt.Println(color.YellowString("Vault %q has no manifest yet - nothing to pull.", name))
 				return nil
 			}
-
-			manifestJSON, err := crypto.Decrypt(key, manifestCiphertext)
 			if err != nil {
-				return errors.New(color.RedString("Failed to decrypt manifest - wrong passphrase, or the ciphertext is corrupt: %v", err))
+				return errors.New(color.RedString(err.Error()))
 			}
 
-			var manifest protocol.Manifest
-			if err := json.Unmarshal(manifestJSON, &manifest); err != nil {
-				return fmt.Errorf("failed to parse decrypted manifest: %w", err)
+			now := time.Now()
+			v.ManifestGeneration = generation
+			v.LastSyncedAt = &now
+			if err := config.Save(cfg); err != nil {
+				return fmt.Errorf("pulled, but failed to record the sync locally: %w", err)
 			}
 
-			for _, f := range manifest.Files {
-				ciphertext, err := client.DownloadBlob(name, f.BlobID)
-				if err != nil {
-					return fmt.Errorf("failed to download %s: %w", f.Path, err)
-				}
-
-				plaintext, err := crypto.Decrypt(key, ciphertext)
-				if err != nil {
-					return errors.New(color.RedString("Failed to decrypt %s - wrong passphrase, or the blob is corrupt: %v", f.Path, err))
-				}
-
-				dest := filepath.Join(v.Path, f.Path)
-				if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-					return fmt.Errorf("failed to create directory for %s: %w", f.Path, err)
-				}
-				if err := os.WriteFile(dest, plaintext, 0o644); err != nil {
-					return fmt.Errorf("failed to write %s: %w", f.Path, err)
-				}
-			}
-
-			fmt.Println(color.GreenString("Pulled %d file(s) into vault %q.", len(manifest.Files), name))
+			fmt.Println(color.GreenString("Pulled %d file(s) into vault %q.", count, name))
 			return nil
 		},
 	}

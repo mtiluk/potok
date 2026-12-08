@@ -93,6 +93,13 @@ func (c *Client) UploadBlob(vaultName string, ciphertext []byte) (string, error)
 	return blobID, nil
 }
 
+// ErrBlobMismatch means the server returned bytes that do not hash to the
+// requested blob ID, so it sent a different (or corrupted) file.
+var ErrBlobMismatch = errors.New("server returned a blob that does not match its ID")
+
+// DownloadBlob fetches a blob and checks that its SHA-256 matches blobID.
+// Blob IDs come from the encrypted, authenticated manifest, so this stops the
+// server from swapping one file's contents for another's within a vault.
 func (c *Client) DownloadBlob(vaultName, blobID string) ([]byte, error) {
 	response, err := c.Request(http.MethodGet, "/vaults/"+vaultName+"/blobs/"+blobID)
 	if err != nil {
@@ -104,7 +111,15 @@ func (c *Client) DownloadBlob(vaultName, blobID string) ([]byte, error) {
 		return nil, errors.New(ReadMessage(response))
 	}
 
-	return io.ReadAll(response.Body)
+	ciphertext, err := io.ReadAll(response.Body)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(ciphertext)
+	if hex.EncodeToString(sum[:]) != blobID {
+		return nil, fmt.Errorf("%w: %s", ErrBlobMismatch, blobID)
+	}
+	return ciphertext, nil
 }
 
 type manifestGetResponse struct {
@@ -137,42 +152,47 @@ func (c *Client) CurrentManifestGeneration(vaultName string) (int64, error) {
 	}
 }
 
-func (c *Client) FetchManifest(vaultName string) (ciphertext []byte, found bool, err error) {
+// FetchManifest returns the vault's encrypted manifest and the generation
+// the server reports for it. The generation is not authenticated; callers
+// should trust the one inside the decrypted manifest.
+func (c *Client) FetchManifest(vaultName string) (ciphertext []byte, generation int64, found bool, err error) {
 	var m manifestGetResponse
 	response, err := c.RequestJSON(http.MethodGet, "/vaults/"+vaultName+"/manifest", &m)
 	if err != nil {
-		return nil, false, err
+		return nil, 0, false, err
 	}
 	switch response.StatusCode {
 	case http.StatusOK:
 		ciphertext, err := base64.StdEncoding.DecodeString(m.Ciphertext)
 		if err != nil {
-			return nil, false, fmt.Errorf("server returned a non-base64 manifest ciphertext: %w", err)
+			return nil, 0, false, fmt.Errorf("server returned a non-base64 manifest ciphertext: %w", err)
 		}
-		return ciphertext, true, nil
+		return ciphertext, m.Generation, true, nil
 	case http.StatusNotFound:
-		return nil, false, nil
+		return nil, 0, false, nil
 	default:
-		return nil, false, fmt.Errorf("failed to fetch manifest: %s", response.Status)
+		return nil, 0, false, fmt.Errorf("failed to fetch manifest: %s", response.Status)
 	}
 }
 
-func (c *Client) PutManifest(vaultName string, expectedGeneration int64, ciphertext []byte) error {
+// PutManifest replaces the manifest if the server is still at
+// expectedGeneration, and returns the new generation.
+func (c *Client) PutManifest(vaultName string, expectedGeneration int64, ciphertext []byte) (int64, error) {
 	var out manifestPutResponse
 	response, err := c.RequestJSONBody(http.MethodPut, "/vaults/"+vaultName+"/manifest", manifestPutRequest{
 		ExpectedGeneration: expectedGeneration,
 		Ciphertext:         base64.StdEncoding.EncodeToString(ciphertext),
 	}, &out)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	if response.StatusCode == http.StatusConflict {
-		return ErrConflict
+		return 0, ErrConflict
 	}
 	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("failed to push manifest: %s", response.Status)
+		return 0, fmt.Errorf("failed to push manifest: %s", response.Status)
 	}
 
-	return nil
+	return out.Generation, nil
 }

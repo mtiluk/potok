@@ -54,3 +54,30 @@ func TestLoadConfig(t *testing.T) {
 		t.Errorf("DatabaseURL = %q, want %q", cfg.DatabaseURL, "file:potok.db")
 	}
 }
+
+func TestLoadConfigAllowRegistration(t *testing.T) {
+	tests := []struct {
+		value   string
+		want    bool
+		wantErr bool
+	}{
+		{"", false, false},
+		{"true", true, false},
+		{"false", false, false},
+		{"1", true, false},
+		{"yes please", false, true},
+	}
+	for _, test := range tests {
+		t.Run("ALLOW_REGISTRATION="+test.value, func(t *testing.T) {
+			setAllEnv(t)
+			t.Setenv("ALLOW_REGISTRATION", test.value)
+			cfg, err := LoadConfig()
+			if (err != nil) != test.wantErr {
+				t.Fatalf("LoadConfig() error = %v, wantErr %v", err, test.wantErr)
+			}
+			if err == nil && cfg.AllowRegistration != test.want {
+				t.Errorf("AllowRegistration = %v, want %v", cfg.AllowRegistration, test.want)
+			}
+		})
+	}
+}

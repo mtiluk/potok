@@ -21,6 +21,23 @@ func UserFromContext(ctx context.Context) (store.User, bool) {
 	return u, ok
 }
 
+// requestIsFromAdmin reports whether the request carries an admin's API key.
+// A missing or unknown key is simply not an admin.
+func (h *Handler) requestIsFromAdmin(r *http.Request) (bool, error) {
+	key, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || key == "" {
+		return false, nil
+	}
+	user, err := h.store.UserByAPIKey(r.Context(), key)
+	if err == store.ErrUserNotFound {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return user.IsAdmin, nil
+}
+
 func (h *Handler) APIKeyAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -36,7 +53,7 @@ func (h *Handler) APIKeyAuth(next http.Handler) http.Handler {
 				return
 			}
 
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			internalError(w, r, err)
 			return
 		}
 

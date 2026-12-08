@@ -422,12 +422,12 @@ func TestRegisterResponseOmitsPasswordHash(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("response is not JSON: %v (body: %s)", err, body)
 	}
-	for _, field := range []string{"id", "email", "api_key", "created_at"} {
+	for _, field := range []string{"id", "email", "api_key", "is_admin", "created_at"} {
 		if v, ok := got[field]; !ok || v == "" {
 			t.Errorf("response is missing %q: %s", field, body)
 		}
 	}
-	if len(got) != 4 {
+	if len(got) != 5 {
 		t.Errorf("response has unexpected fields: %s", body)
 	}
 }
@@ -471,6 +471,7 @@ func TestRegisterEndpoint(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			handler := NewHandler(newTestStore(t), newTestBlobStore(t))
+			handler.SetOpenRegistration(true)
 
 			post := func(body string) *httptest.ResponseRecorder {
 				req := httptest.NewRequest(http.MethodPost, "/register", strings.NewReader(body))

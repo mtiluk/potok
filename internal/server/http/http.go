@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -18,6 +19,8 @@ type Store interface {
 	ListVaults(ctx context.Context, userID string) ([]store.Vault, error)
 	DeleteVault(ctx context.Context, userID, name string) (bool, error)
 	CreateUser(ctx context.Context, email, password string) (store.User, error)
+	CreateFirstAdmin(ctx context.Context, email, password string) (store.User, error)
+	HasUsers(ctx context.Context) (bool, error)
 	UserByAPIKey(ctx context.Context, apiKey string) (store.User, error)
 	GetBlob(ctx context.Context, userID, vaultName, blobName string) (store.Blob, error)
 	PutBlob(ctx context.Context, vaultID, blobID string, sizeBytes int64) error
@@ -34,10 +37,20 @@ type Handler struct {
 	maxJSONBytes     int64
 	maxManifestBytes int64
 	maxBlobBytes     int64
+
+	// openRegistration lets anyone register. When false (the default), only
+	// the very first account can register itself; after that, an admin's API
+	// key is needed to create accounts.
+	openRegistration bool
 }
 
 func NewHandler(s Store, bs blobstore.Store) *Handler {
 	return &Handler{store: s, blobStore: bs}
+}
+
+// SetOpenRegistration sets whether anyone may register (ALLOW_REGISTRATION).
+func (h *Handler) SetOpenRegistration(open bool) {
+	h.openRegistration = open
 }
 
 func (h *Handler) Health(w http.ResponseWriter, r *http.Request) {
@@ -89,15 +102,51 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, err := h.store.CreateUser(r.Context(), body.Email, body.Password)
+	ctx := r.Context()
+
+	// The first account on a new server registers itself and becomes the admin.
+	hasUsers, err := h.store.HasUsers(ctx)
 	if err != nil {
-		if err == store.ErrUserExists {
-			http.Error(w, "user already exists", http.StatusConflict)
+		internalError(w, r, err)
+		return
+	}
+	var user store.User
+	created := false
+	if !hasUsers {
+		user, err = h.store.CreateFirstAdmin(ctx, body.Email, body.Password)
+		switch {
+		case err == nil:
+			created = true
+		case errors.Is(err, store.ErrUsersExist):
+			// Another registration got there first; the normal rules apply.
+		default:
+			internalError(w, r, err)
 			return
 		}
+	}
 
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+	if !created {
+		if !h.openRegistration {
+			isAdmin, err := h.requestIsFromAdmin(r)
+			if err != nil {
+				internalError(w, r, err)
+				return
+			}
+			if !isAdmin {
+				http.Error(w, "registration is closed: ask an admin to create your account", http.StatusForbidden)
+				return
+			}
+		}
+
+		user, err = h.store.CreateUser(ctx, body.Email, body.Password)
+		if err != nil {
+			if errors.Is(err, store.ErrUserExists) {
+				http.Error(w, "user already exists", http.StatusConflict)
+				return
+			}
+			internalError(w, r, err)
+			return
+		}
 	}
 
 	// Return the new user's API key - it is the only way the client learns it -
@@ -108,11 +157,13 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		ID        string    `json:"id"`
 		Email     string    `json:"email"`
 		APIKey    string    `json:"api_key"`
+		IsAdmin   bool      `json:"is_admin"`
 		CreatedAt time.Time `json:"created_at"`
 	}{
 		ID:        user.ID,
 		Email:     user.Email,
 		APIKey:    user.APIKey,
+		IsAdmin:   user.IsAdmin,
 		CreatedAt: user.CreatedAt,
 	})
 }
@@ -152,7 +203,7 @@ func (h *Handler) CreateVault(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		internalError(w, r, err)
 		return
 	}
 
@@ -169,7 +220,7 @@ func (h *Handler) ListVaults(w http.ResponseWriter, r *http.Request) {
 
 	vaults, err := h.store.ListVaults(r.Context(), user.ID)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		internalError(w, r, err)
 		return
 	}
 
@@ -198,7 +249,7 @@ func (h *Handler) VaultByName(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		internalError(w, r, err)
 		return
 	}
 
@@ -221,7 +272,7 @@ func (h *Handler) DeleteVault(w http.ResponseWriter, r *http.Request) {
 
 	deleted, err := h.store.DeleteVault(r.Context(), user.ID, name)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		internalError(w, r, err)
 		return
 	}
 

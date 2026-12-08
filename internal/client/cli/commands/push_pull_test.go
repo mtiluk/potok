@@ -3,7 +3,6 @@ package commands
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -13,14 +12,23 @@ import (
 
 	"github.com/mtiluk/potok/internal/client/crypto"
 	"github.com/mtiluk/potok/internal/client/transport"
-	"github.com/mtiluk/potok/internal/client/vault"
-	"github.com/mtiluk/potok/internal/protocol"
 	"github.com/mtiluk/potok/internal/server/blobstore"
 	httpapi "github.com/mtiluk/potok/internal/server/http"
 	"github.com/mtiluk/potok/internal/server/store"
 )
 
+type testEnv struct {
+	client  *transport.Client
+	store   *store.Store
+	dataDir string
+	userID  string
+}
+
 func newTestServer(t *testing.T) *transport.Client {
+	return newTestEnv(t).client
+}
+
+func newTestEnv(t *testing.T) testEnv {
 	t.Helper()
 
 	s, err := store.Open(context.Background(), ":memory:")
@@ -37,7 +45,8 @@ func newTestServer(t *testing.T) *transport.Client {
 		t.Fatalf("CreateUser: %v", err)
 	}
 
-	handler := httpapi.NewHandler(s, *blobstore.New(t.TempDir()))
+	dataDir := t.TempDir()
+	handler := httpapi.NewHandler(s, *blobstore.New(dataDir))
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", handler.Health)
 	mux.HandleFunc("POST /register", handler.Register)
@@ -54,7 +63,12 @@ func newTestServer(t *testing.T) *transport.Client {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	return transport.New(srv.URL, user.APIKey)
+	return testEnv{
+		client:  transport.New(srv.URL, user.APIKey),
+		store:   s,
+		dataDir: dataDir,
+		userID:  user.ID,
+	}
 }
 
 func writeVaultFile(t *testing.T, root, rel string, content []byte) {
@@ -68,59 +82,26 @@ func writeVaultFile(t *testing.T, root, rel string, content []byte) {
 	}
 }
 
-func pushVault(t *testing.T, client *transport.Client, vaultName, vaultPath, passphrase string) {
+func vaultKey(t *testing.T, client *transport.Client, vaultName, passphrase string) []byte {
 	t.Helper()
-
 	remote, err := client.GetOrCreateVault(vaultName)
 	if err != nil {
 		t.Fatalf("GetOrCreateVault: %v", err)
 	}
-
 	key, err := crypto.DeriveKey([]byte(passphrase), remote.KDFSalt, remote.KDFParams())
 	if err != nil {
 		t.Fatalf("DeriveKey: %v", err)
 	}
+	return key
+}
 
-	files, err := vault.ScanVault(vaultPath)
+func pushVault(t *testing.T, client *transport.Client, vaultName, vaultPath, passphrase string) int64 {
+	t.Helper()
+	generation, _, err := pushVaultFiles(client, vaultName, vaultPath, vaultKey(t, client, vaultName, passphrase), 0)
 	if err != nil {
-		t.Fatalf("ScanVault: %v", err)
+		t.Fatalf("pushVaultFiles: %v", err)
 	}
-
-	manifest := protocol.Manifest{Files: make([]protocol.ManifestFile, 0, len(files))}
-	for _, f := range files {
-		plaintext, err := os.ReadFile(filepath.Join(vaultPath, f.Path))
-		if err != nil {
-			t.Fatalf("ReadFile(%s): %v", f.Path, err)
-		}
-		ciphertext, err := crypto.Encrypt(key, plaintext)
-		if err != nil {
-			t.Fatalf("Encrypt(%s): %v", f.Path, err)
-		}
-		blobID, err := client.UploadBlob(vaultName, ciphertext)
-		if err != nil {
-			t.Fatalf("UploadBlob(%s): %v", f.Path, err)
-		}
-		manifest.Files = append(manifest.Files, protocol.ManifestFile{
-			Path: f.Path, BlobID: blobID, Size: f.Size, ModTime: f.ModTime,
-		})
-	}
-
-	manifestJSON, err := json.Marshal(manifest)
-	if err != nil {
-		t.Fatalf("marshal manifest: %v", err)
-	}
-	manifestCiphertext, err := crypto.Encrypt(key, manifestJSON)
-	if err != nil {
-		t.Fatalf("Encrypt(manifest): %v", err)
-	}
-
-	generation, err := client.CurrentManifestGeneration(vaultName)
-	if err != nil {
-		t.Fatalf("CurrentManifestGeneration: %v", err)
-	}
-	if err := client.PutManifest(vaultName, generation, manifestCiphertext); err != nil {
-		t.Fatalf("PutManifest: %v", err)
-	}
+	return generation
 }
 
 func pullVault(client *transport.Client, vaultName, destPath, passphrase string) error {
@@ -137,42 +118,11 @@ func pullVault(client *transport.Client, vaultName, destPath, passphrase string)
 		return err
 	}
 
-	manifestCiphertext, found, err := client.FetchManifest(vaultName)
-	if err != nil {
-		return err
-	}
-	if !found {
+	_, _, err = pullVaultFiles(client, vaultName, destPath, key, 0)
+	if errors.Is(err, errNoManifest) {
 		return nil
 	}
-
-	manifestJSON, err := crypto.Decrypt(key, manifestCiphertext)
-	if err != nil {
-		return err
-	}
-
-	var manifest protocol.Manifest
-	if err := json.Unmarshal(manifestJSON, &manifest); err != nil {
-		return err
-	}
-
-	for _, f := range manifest.Files {
-		ciphertext, err := client.DownloadBlob(vaultName, f.BlobID)
-		if err != nil {
-			return err
-		}
-		plaintext, err := crypto.Decrypt(key, ciphertext)
-		if err != nil {
-			return err
-		}
-		dest := filepath.Join(destPath, f.Path)
-		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(dest, plaintext, 0o644); err != nil {
-			return err
-		}
-	}
-	return nil
+	return err
 }
 
 var errNotPushed = errors.New("vault has not been pushed")
