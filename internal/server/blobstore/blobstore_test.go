@@ -2,10 +2,13 @@ package blobstore
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -155,5 +158,92 @@ func TestPutWritesUnderVaultAndBlobID(t *testing.T) {
 	want := filepath.Join(dir, "vaults", "vault-a", "blobs", "blob-1")
 	if _, err := os.Stat(want); err != nil {
 		t.Errorf("expected blob at %s, stat error: %v", want, err)
+	}
+}
+
+func TestPutVerified(t *testing.T) {
+	s := newTestStore(t)
+	content := []byte("hello, potok")
+	sum := sha256.Sum256(content)
+	id := hex.EncodeToString(sum[:])
+
+	n, err := s.PutVerified("vault-a", id, bytes.NewReader(content))
+	if err != nil {
+		t.Fatalf("PutVerified() error: %v", err)
+	}
+	if n != int64(len(content)) {
+		t.Errorf("PutVerified() = %d bytes, want %d", n, len(content))
+	}
+
+	other := sha256.Sum256([]byte("something else"))
+	otherID := hex.EncodeToString(other[:])
+	if _, err := s.PutVerified("vault-a", otherID, bytes.NewReader(content)); !errors.Is(err, ErrHashMismatch) {
+		t.Fatalf("PutVerified() with wrong id error = %v, want ErrHashMismatch", err)
+	}
+	entries, err := os.ReadDir(filepath.Join(s.dataDir, "vaults", "vault-a", "blobs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != id {
+		t.Errorf("blob dir holds %v, want only %s", entries, id)
+	}
+}
+
+func TestDelete(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.Put("vault-a", "blob-1", bytes.NewReader([]byte("x"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Delete("vault-a", "blob-1"); err != nil {
+		t.Fatalf("Delete() error: %v", err)
+	}
+	if _, err := s.Get("vault-a", "blob-1"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Get() after Delete error = %v, want ErrNotFound", err)
+	}
+	if err := s.Delete("vault-a", "blob-1"); err != nil {
+		t.Errorf("Delete() of a missing blob error = %v, want nil", err)
+	}
+	if err := s.Delete("vault-a", "../escape"); err == nil {
+		t.Error("Delete() accepted an unsafe id")
+	}
+}
+
+func TestDeleteVault(t *testing.T) {
+	s := newTestStore(t)
+	for _, v := range []string{"vault-a", "vault-b"} {
+		if err := s.Put(v, "blob-1", bytes.NewReader([]byte("x"))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.DeleteVault("vault-a"); err != nil {
+		t.Fatalf("DeleteVault() error: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(s.dataDir, "vaults", "vault-a")); !os.IsNotExist(err) {
+		t.Errorf("vault-a dir still exists (stat err %v)", err)
+	}
+	if rc, err := s.Get("vault-b", "blob-1"); err != nil {
+		t.Errorf("DeleteVault removed another vault's blob: %v", err)
+	} else {
+		rc.Close()
+	}
+	if err := s.DeleteVault(".."); err == nil {
+		t.Error("DeleteVault() accepted an unsafe id")
+	}
+}
+
+func TestValidBlobID(t *testing.T) {
+	sum := sha256.Sum256([]byte("x"))
+	good := hex.EncodeToString(sum[:])
+	for id, want := range map[string]bool{
+		good:                  true,
+		strings.ToUpper(good): false,
+		good[:63]:             false,
+		good + "0":            false,
+		"..":                  false,
+		good[:62] + "/a":      false,
+	} {
+		if got := ValidBlobID(id); got != want {
+			t.Errorf("ValidBlobID(%q) = %v, want %v", id, got, want)
+		}
 	}
 }

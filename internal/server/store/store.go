@@ -273,25 +273,6 @@ func (s *Store) UserByAPIKey(ctx context.Context, apiKey string) (User, error) {
 	return user, nil
 }
 
-func (s *Store) GetBlob(ctx context.Context, userID, vaultName, blobName string) (Blob, error) {
-	var blob Blob
-	err := s.db.QueryRowContext(ctx, `
-		SELECT vault_id, id, size_bytes, created_at
-		FROM blobs
-		WHERE vault_id = ? AND id = ?`,
-		vaultName, blobName,
-	).Scan(&blob.VaultID, &blob.ID, &blob.SizeBytes, &blob.CreatedAt)
-
-	if err != nil {
-		if err == sql.ErrNoRows {
-			return Blob{}, nil
-		}
-
-		return Blob{}, fmt.Errorf("store: get blob: %w", err)
-	}
-	return blob, nil
-}
-
 func (s *Store) HasBlob(ctx context.Context, vaultID, blobID string) (bool, error) {
 	var exists bool
 	err := s.db.QueryRowContext(ctx, `
@@ -309,16 +290,98 @@ func (s *Store) HasBlob(ctx context.Context, vaultID, blobID string) (bool, erro
 	return exists, nil
 }
 
+// PutBlob records a stored blob. Recording one that is already recorded is
+// not an error: it only refreshes last_uploaded_at, so two uploads of the same
+// blob racing each other both succeed.
 func (s *Store) PutBlob(ctx context.Context, vaultID, blobID string, sizeBytes int64) error {
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO blobs (vault_id, id, size_bytes)
-		VALUES (?, ?, ?)
-	`, vaultID, blobID, sizeBytes)
+		INSERT INTO blobs (vault_id, id, size_bytes, last_uploaded_at)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT (vault_id, id) DO UPDATE SET last_uploaded_at = excluded.last_uploaded_at
+	`, vaultID, blobID, sizeBytes, time.Now().Unix())
 
 	if err != nil {
 		return fmt.Errorf("store: put blob: %w", err)
 	}
 	return nil
+}
+
+// TouchBlob marks an already-recorded blob as just uploaded, so pruning
+// leaves it alone for a while. It reports false if the blob is not recorded.
+func (s *Store) TouchBlob(ctx context.Context, vaultID, blobID string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE blobs SET last_uploaded_at = ?
+		WHERE vault_id = ? AND id = ?
+	`, time.Now().Unix(), vaultID, blobID)
+	if err != nil {
+		return false, fmt.Errorf("store: touch blob: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("store: touch blob: %w", err)
+	}
+	return n > 0, nil
+}
+
+// PruneBlobs forgets the vault's blobs that are not in keep and were last
+// uploaded before cutoff, and returns their IDs so their files can be
+// deleted. It does nothing, and returns ErrManifestConflict, unless the
+// vault's manifest is still at expectedGeneration (0 meaning no manifest):
+// keep is only trustworthy for the manifest the caller has seen.
+func (s *Store) PruneBlobs(ctx context.Context, vaultID string, expectedGeneration int64, keep map[string]bool, cutoff time.Time) ([]string, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("store: prune blobs: %w", err)
+	}
+	defer tx.Rollback()
+
+	var generation int64
+	err = tx.QueryRowContext(ctx, "SELECT generation FROM manifests WHERE vault_id = ?", vaultID).Scan(&generation)
+	if err != nil && err != sql.ErrNoRows {
+		return nil, fmt.Errorf("store: prune blobs: %w", err)
+	}
+	if generation != expectedGeneration {
+		return nil, ErrManifestConflict
+	}
+
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id FROM blobs
+		WHERE vault_id = ? AND last_uploaded_at < ?`,
+		vaultID, cutoff.Unix(),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("store: prune blobs: %w", err)
+	}
+	var candidates []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("store: prune blobs: %w", err)
+		}
+		if !keep[id] {
+			candidates = append(candidates, id)
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("store: prune blobs: %w", err)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: prune blobs: %w", err)
+	}
+
+	pruned := make([]string, 0, len(candidates))
+	for _, id := range candidates {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM blobs WHERE vault_id = ? AND id = ?", vaultID, id); err != nil {
+			return nil, fmt.Errorf("store: prune blobs: %w", err)
+		}
+		pruned = append(pruned, id)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("store: prune blobs: %w", err)
+	}
+	return pruned, nil
 }
 
 func (s *Store) GetManifest(ctx context.Context, vaultID string) (Manifest, error) {
