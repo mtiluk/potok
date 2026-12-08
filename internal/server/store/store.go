@@ -153,7 +153,8 @@ func (s *Store) ListVaults(ctx context.Context, userID string) ([]Vault, error) 
 	}
 	defer rows.Close()
 
-	var vaults []Vault
+	// Not nil, so a user with no vaults gets [] in JSON rather than null.
+	vaults := []Vault{}
 
 	for rows.Next() {
 		var vault Vault
@@ -161,6 +162,9 @@ func (s *Store) ListVaults(ctx context.Context, userID string) ([]Vault, error) 
 			return []Vault{}, fmt.Errorf("store: list vaults: %w", err)
 		}
 		vaults = append(vaults, vault)
+	}
+	if err := rows.Err(); err != nil {
+		return []Vault{}, fmt.Errorf("store: list vaults: %w", err)
 	}
 
 	return vaults, nil

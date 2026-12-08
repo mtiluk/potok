@@ -1,6 +1,8 @@
 package transport
 
 import (
+	"net/url"
+	"strings"
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
@@ -33,7 +35,7 @@ func (v Vault) KDFParams() crypto.KDFParams {
 var ErrConflict = errors.New("manifest changed on the server since the last push - pull first, then push again")
 
 func (c *Client) FetchVault(name string) (v Vault, found bool, err error) {
-	response, err := c.RequestJSON(http.MethodGet, "/vaults/"+name, &v)
+	response, err := c.RequestJSON(http.MethodGet, VaultPath(name), &v)
 	if err != nil {
 		return Vault{}, false, err
 	}
@@ -80,7 +82,7 @@ func (c *Client) UploadBlob(vaultName string, ciphertext []byte) (string, error)
 	sum := sha256.Sum256(ciphertext)
 	blobID := hex.EncodeToString(sum[:])
 
-	response, err := c.RequestBody(http.MethodPut, "/vaults/"+vaultName+"/blobs/"+blobID, "application/octet-stream", bytes.NewReader(ciphertext))
+	response, err := c.RequestBody(http.MethodPut, VaultPath(vaultName, "blobs", blobID), "application/octet-stream", bytes.NewReader(ciphertext))
 	if err != nil {
 		return "", err
 	}
@@ -101,7 +103,7 @@ var ErrBlobMismatch = errors.New("server returned a blob that does not match its
 // Blob IDs come from the encrypted, authenticated manifest, so this stops the
 // server from swapping one file's contents for another's within a vault.
 func (c *Client) DownloadBlob(vaultName, blobID string) ([]byte, error) {
-	response, err := c.Request(http.MethodGet, "/vaults/"+vaultName+"/blobs/"+blobID)
+	response, err := c.Request(http.MethodGet, VaultPath(vaultName, "blobs", blobID))
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +140,7 @@ type manifestPutResponse struct {
 
 func (c *Client) CurrentManifestGeneration(vaultName string) (int64, error) {
 	var m manifestGetResponse
-	response, err := c.RequestJSON(http.MethodGet, "/vaults/"+vaultName+"/manifest", &m)
+	response, err := c.RequestJSON(http.MethodGet, VaultPath(vaultName, "manifest"), &m)
 	if err != nil {
 		return 0, err
 	}
@@ -157,7 +159,7 @@ func (c *Client) CurrentManifestGeneration(vaultName string) (int64, error) {
 // should trust the one inside the decrypted manifest.
 func (c *Client) FetchManifest(vaultName string) (ciphertext []byte, generation int64, found bool, err error) {
 	var m manifestGetResponse
-	response, err := c.RequestJSON(http.MethodGet, "/vaults/"+vaultName+"/manifest", &m)
+	response, err := c.RequestJSON(http.MethodGet, VaultPath(vaultName, "manifest"), &m)
 	if err != nil {
 		return nil, 0, false, err
 	}
@@ -179,7 +181,7 @@ func (c *Client) FetchManifest(vaultName string) (ciphertext []byte, generation 
 // expectedGeneration, and returns the new generation.
 func (c *Client) PutManifest(vaultName string, expectedGeneration int64, ciphertext []byte) (int64, error) {
 	var out manifestPutResponse
-	response, err := c.RequestJSONBody(http.MethodPut, "/vaults/"+vaultName+"/manifest", manifestPutRequest{
+	response, err := c.RequestJSONBody(http.MethodPut, VaultPath(vaultName, "manifest"), manifestPutRequest{
 		ExpectedGeneration: expectedGeneration,
 		Ciphertext:         base64.StdEncoding.EncodeToString(ciphertext),
 	}, &out)
@@ -214,7 +216,7 @@ func (c *Client) PruneBlobs(vaultName string, generation int64, keep []string) (
 		keep = []string{}
 	}
 	var out pruneResponse
-	response, err := c.RequestJSONBody(http.MethodPost, "/vaults/"+vaultName+"/prune", pruneRequest{
+	response, err := c.RequestJSONBody(http.MethodPost, VaultPath(vaultName, "prune"), pruneRequest{
 		ExpectedGeneration: generation,
 		Keep:               keep,
 	}, &out)
@@ -244,7 +246,7 @@ type rekeyRequest struct {
 // server is still at expectedGeneration. It returns the new generation.
 func (c *Client) RekeyVault(vaultName string, salt []byte, p crypto.KDFParams, expectedGeneration int64, ciphertext []byte) (int64, error) {
 	var out manifestPutResponse
-	response, err := c.RequestJSONBody(http.MethodPut, "/vaults/"+vaultName+"/kdf", rekeyRequest{
+	response, err := c.RequestJSONBody(http.MethodPut, VaultPath(vaultName, "kdf"), rekeyRequest{
 		KDFSalt:            salt,
 		KDFTime:            p.Time,
 		KDFMemoryKiB:       p.MemoryKiB,
@@ -262,4 +264,15 @@ func (c *Client) RekeyVault(vaultName string, salt []byte, p crypto.KDFParams, e
 		return 0, fmt.Errorf("failed to re-key vault: %s", response.Status)
 	}
 	return out.Generation, nil
+}
+
+// VaultPath builds the request path for a vault, or for something under it,
+// escaping each segment so a vault name such as "notes#1" or "50%" reaches
+// the server intact.
+func VaultPath(name string, sub ...string) string {
+	segments := append([]string{"vaults", name}, sub...)
+	for i, seg := range segments {
+		segments[i] = url.PathEscape(seg)
+	}
+	return "/" + strings.Join(segments, "/")
 }

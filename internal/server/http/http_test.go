@@ -251,12 +251,8 @@ func TestListVaultsEndpoint(t *testing.T) {
 			t.Fatalf("expected status code %d, got %d (body: %s)", http.StatusOK, rec.Code, rec.Body.String())
 		}
 
-		var got []store.Vault
-		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-			t.Fatalf("decode response: %v (body: %s)", err, rec.Body.String())
-		}
-		if len(got) != 0 {
-			t.Errorf("expected 0 vaults, got %d", len(got))
+		if body := strings.TrimSpace(rec.Body.String()); body != "[]" {
+			t.Errorf("body = %s, want [] (not null)", body)
 		}
 	})
 

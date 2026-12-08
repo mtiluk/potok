@@ -32,7 +32,7 @@ func NewRemoteDeleteCmd() *cobra.Command {
 				return errors.New(color.RedString("Error getting API key: %v", err))
 			}
 
-			response, err := transport.New(cfg.ServerURL, apiKey).Request(http.MethodDelete, "/vaults/"+vaultName)
+			response, err := transport.New(cfg.ServerURL, apiKey).Request(http.MethodDelete, transport.VaultPath(vaultName))
 			if err != nil {
 				return err
 			}
