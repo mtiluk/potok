@@ -64,7 +64,8 @@ func (c *Client) GetOrCreateVault(name string) (Vault, error) {
 	if err != nil {
 		return Vault{}, err
 	}
-	if createResp.StatusCode != http.StatusCreated {
+	// 409 means another device created it at the same moment; use that one.
+	if createResp.StatusCode != http.StatusCreated && createResp.StatusCode != http.StatusConflict {
 		return Vault{}, fmt.Errorf("failed to create vault %q on the server: %s", name, createResp.Status)
 	}
 
@@ -89,7 +90,7 @@ func (c *Client) UploadBlob(vaultName string, ciphertext []byte) (string, error)
 	defer response.Body.Close()
 
 	if response.StatusCode != http.StatusCreated && response.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("%s", ReadMessage(response))
+		return "", fmt.Errorf("upload rejected (%s): %s", response.Status, ReadMessage(response))
 	}
 
 	return blobID, nil
@@ -110,7 +111,7 @@ func (c *Client) DownloadBlob(vaultName, blobID string) ([]byte, error) {
 	defer response.Body.Close()
 
 	if response.StatusCode != http.StatusOK {
-		return nil, errors.New(ReadMessage(response))
+		return nil, fmt.Errorf("download failed (%s): %s", response.Status, ReadMessage(response))
 	}
 
 	ciphertext, err := io.ReadAll(response.Body)
