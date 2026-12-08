@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"time"
@@ -22,9 +23,10 @@ type Store interface {
 	CreateFirstAdmin(ctx context.Context, email, password string) (store.User, error)
 	HasUsers(ctx context.Context) (bool, error)
 	UserByAPIKey(ctx context.Context, apiKey string) (store.User, error)
-	GetBlob(ctx context.Context, userID, vaultName, blobName string) (store.Blob, error)
 	PutBlob(ctx context.Context, vaultID, blobID string, sizeBytes int64) error
 	HasBlob(ctx context.Context, vaultID, blobID string) (bool, error)
+	TouchBlob(ctx context.Context, vaultID, blobID string) (bool, error)
+	PruneBlobs(ctx context.Context, vaultID string, expectedGeneration int64, keep map[string]bool, cutoff time.Time) ([]string, error)
 	GetManifest(ctx context.Context, vaultID string) (store.Manifest, error)
 	PutManifest(ctx context.Context, vaultID string, expectedGeneration int64, ciphertext []byte) (store.Manifest, error)
 }
@@ -42,6 +44,10 @@ type Handler struct {
 	// the very first account can register itself; after that, an admin's API
 	// key is needed to create accounts.
 	openRegistration bool
+
+	// pruneGrace is how long a newly uploaded blob is safe from pruning; zero
+	// means DefaultPruneGrace. Negative means no grace (tests).
+	pruneGrace time.Duration
 }
 
 func NewHandler(s Store, bs blobstore.Store) *Handler {
@@ -270,10 +276,24 @@ func (h *Handler) DeleteVault(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	vault, err := h.store.VaultByName(r.Context(), user.ID, name)
+	if err != nil && !errors.Is(err, store.ErrVaultNotFound) {
+		internalError(w, r, err)
+		return
+	}
+
 	deleted, err := h.store.DeleteVault(r.Context(), user.ID, name)
 	if err != nil {
 		internalError(w, r, err)
 		return
+	}
+
+	// The rows are gone; now remove the blob files too. A failure here leaves
+	// only unreachable files behind, so log it rather than fail the request.
+	if deleted && vault.ID != "" {
+		if err := h.blobStore.DeleteVault(vault.ID); err != nil {
+			slog.Error("delete vault blobs", "vault_id", vault.ID, "err", err)
+		}
 	}
 
 	w.WriteHeader(http.StatusOK)
