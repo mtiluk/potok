@@ -1,49 +1,104 @@
 > [!WARNING]
-> Potok is in active development. Some commands are not yet implemented.
+> Potok is in active development. Expect breaking changes before 1.0.
 
 # Potok
 
-**Potok** is a self-hosted, CLI-based tool for backing up and syncing [Obsidian](https://obsidian.md/) vaults with end-to-end encryption. Your notes stay yours — the server never sees your passwords or unencrypted data.
+**Potok** is a self-hosted, command-line tool for backing up and syncing [Obsidian](https://obsidian.md/) vaults with end-to-end encryption. Your notes stay yours: the server never sees your passphrases or your unencrypted files.
 
-For more detail, check out the [Potok Docs](https://potok-docs.vercel.app/)
+For more detail, check out the [Potok Docs](https://potok-docs.vercel.app/).
 
 ## Features
 
-- **End-to-End Encryption** — Vaults are encrypted locally before leaving your device. The server only stores encrypted data.
-- **Self-Hosted** — Run your own Potok server. No third-party cloud, no vendor lock-in.
-- **Multiple Vaults** — Manage and sync multiple vaults independently.
-- **Automatic Sync** — Watches your vault folder for changes and pushes them automatically.
-- **Cross-Platform** — Supports Windows and Linux. macOS is untested but might work?
-- **Secure Key Storage** — Encryption passwords and API keys are stored in your OS keyring (Windows Credential Manager, macOS Keychain, Linux Secret Service).
-- **Free & Open Source** — No file size limits, no file count limits, no paywalls.
+- **End-to-end encryption.** Files are encrypted on your device before they are uploaded. The server stores only ciphertext, and it cannot tell file names or contents apart.
+- **Self-hosted.** Run your own server: one Go binary and a SQLite database. No third-party cloud.
+- **Multiple vaults.** Each vault has its own passphrase and syncs on its own.
+- **Safe multi-device sync.**
+  - Pull merges remote changes without losing local ones: conflicting edits are kept side by side, and deletions follow you.
+  - Push only uploads files that changed.
+- **Cross-platform.** Windows, macOS and Linux, including vaults synced between them. File names that one OS cannot store are skipped there and kept on the server.
+- **Secure key storage.** Passphrases and API keys live in your OS keyring (Windows Credential Manager, macOS Keychain, Linux Secret Service).
+- **Free and open source.** No file count limits and no paywalls.
 
 ## Commands
 
 | Command | Description |
 |---|---|
-| `potok init` | Set server URL and API key |
-| `potok vault-add` | Register a local folder as a vault |
-| `potok vaults-list` | List vaults registered locally |
-| `potok vault-remove [name]` | Remove a vault from local config |
-| `potok remote-list` | List vaults available on the server |
-| `potok remote-delete [name]` | Delete a vault from the server |
-| `potok push [name]` | Encrypt and upload a vault |
-| `potok pull [name]` | Download and decrypt a vault |
-| `potok sync [name]` | Watch and auto-sync a vault |
-| `potok doctor` | Run diagnostics on your setup |
+| `potok init` | Set the server URL and API key |
+| `potok vault-add <name>` | Register a local folder as a vault |
+| `potok vaults-list` | List vaults registered on this device |
+| `potok vault-remove <name>` | Forget a vault on this device (local files and server copy are untouched) |
+| `potok remote-list` | List vaults on the server |
+| `potok remote-delete <name>` | Delete a vault and all its files from the server |
+| `potok push <name>` | Encrypt and upload a vault's changes |
+| `potok pull <name>` | Download and merge a vault's changes |
+| `potok doctor` | Check your config, server, API key and vaults |
 
-## Getting Started
+## Running the server
 
-### Prerequisites
+### Build
 
-- A running Potok server ([server setup guide](update))
-- An API key from your server admin
-- Go 1.21+ (if building from source)
+```bash
+go install github.com/mtiluk/potok/cmd/potokd@latest
+```
+
+Building from source needs Go 1.25 or newer.
+
+### Configure
+
+The server reads its settings from environment variables, or from a `.env` file in its working directory:
+
+| Variable | Required | Description |
+|---|---|---|
+| `ADDR` | yes | Address to listen on, e.g. `:8080` |
+| `DATA_DIR` | yes | Folder for the encrypted file blobs |
+| `DATABASE_URL` | yes | Path of the SQLite database file, e.g. `/var/lib/potok/potok.db` |
+| `ALLOW_REGISTRATION` | no | `true` lets anyone who can reach the server create an account. Default `false` |
+
+```bash
+ADDR=:8080 DATA_DIR=/var/lib/potok/blobs DATABASE_URL=/var/lib/potok/potok.db potokd
+```
+
+Database migrations run automatically at startup.
+
+The server speaks plain HTTP. Put it behind a reverse proxy that terminates TLS (Caddy, nginx, Traefik) before exposing it to the internet. The API key is sent with every request.
+
+### Create accounts
+
+The first account registered becomes the **admin**. Create it right after starting the server:
+
+```bash
+curl -X POST https://potok.example.com/register \
+  -H 'Content-Type: application/json' \
+  -d '{"email": "you@example.com", "password": "a long password"}'
+```
+
+The response contains your `api_key`. It is shown only once, so keep it.
+
+With `ALLOW_REGISTRATION` unset or `false`, later accounts can only be created by the admin. Send the same request with the admin's key:
+
+```bash
+curl -X POST https://potok.example.com/register \
+  -H 'Authorization: Bearer <admin api key>' \
+  -H 'Content-Type: application/json' \
+  -d '{"email": "friend@example.com", "password": "another long password"}'
+```
+
+### Limits
+
+| | Default |
+|---|---|
+| Size of one encrypted file | 256 MiB |
+| Size of a vault's manifest (the encrypted file list) | 32 MiB |
+| Size of other request bodies | 64 KiB |
+
+File versions that no manifest refers to any more are deleted when a client pushes. Versions uploaded in the last 24 hours are kept, so a push still in progress on another device is never broken.
+
+## Using the client
 
 ### Install
 
 ```bash
-go install github.com/michaeltukdev/Potok/cmd/client@latest
+go install github.com/mtiluk/potok/cmd/potok@latest
 ```
 
 ### Initialise
@@ -52,80 +107,95 @@ go install github.com/michaeltukdev/Potok/cmd/client@latest
 potok init
 ```
 
-You'll be prompted for your server URL and API key. These are stored locally in `~/.potok/config.json` and your OS keyring respectively.
-
-## Usage
+`init` prompts for your server URL and API key and checks them against the server. The URL is saved in the config file and the key in your OS keyring.
 
 ### Register a vault
 
 ```bash
-potok vault-add
+potok vault-add notes
 ```
 
-Prompts for a vault name, local folder path, and encryption password. This only registers the vault locally — nothing is uploaded yet.
+`vault-add` prompts for the vault's folder and an encryption passphrase. This only registers the vault on this device; nothing is uploaded yet.
 
-### List local vaults
+Use the same vault name and passphrase on every device. The passphrase cannot be recovered: if you lose it, the server's copy cannot be decrypted.
 
-```bash
-potok vaults-list
-```
-
-Shows all vaults registered on this device with their path and last sync time.
-
-### Push a vault to the server
+### Push
 
 ```bash
 potok push notes
 ```
 
-Encrypts and uploads the vault to your server. Creates the remote vault automatically on first push. Only files that changed since the last push are uploaded, and file versions nothing refers to any more are deleted from the server afterwards. If another device has pushed since this one last synced, the push is refused until you pull.
+`push` encrypts the vault and uploads it. The first push creates the vault on the server.
 
-### Pull a vault from the server
+- After that, only files whose content changed are uploaded.
+- Files you deleted locally are removed from the server's copy.
+- If another device has pushed since this device last synced, the push is refused until you pull. This way nobody's changes are silently overwritten.
 
-```bash
-potok pull notes --dest ~/Documents/Obsidian/Notes
-```
-
-Downloads and decrypts the server's changes into the vault's folder without losing local ones:
-
-- Files changed only on another device are updated, with their original modification time.
-- Files changed only here are left for the next push.
-- Files changed on both sides keep the local version; the other one is saved beside it as `name.sync-conflict-<date>-<time>.md`.
-- Files deleted on another device are deleted here, unless they were changed here too.
-
-### Sync a vault
+### Pull
 
 ```bash
-potok sync notes
+potok pull notes
 ```
 
-Long-running process that watches for local changes and pushes them automatically.
+`pull` downloads the server's changes into the vault's folder and merges them with yours:
+
+| Here | On the server | Result |
+|---|---|---|
+| unchanged | changed | Updated, with its original modification time |
+| changed | unchanged | Kept; the next push sends it |
+| changed | changed | Your version is kept; the other is saved beside it as `name.sync-conflict-<date>-<time>.md` |
+| unchanged | deleted | Deleted here, along with any folders that are left empty |
+| changed | deleted | Kept, and reported |
+| deleted | unchanged | Stays deleted; the next push sends the deletion |
+
+The first pull on a device never deletes anything. Any file that differs from the server's version gets a conflict copy.
+
+A typical routine on each device is `potok pull notes` when you sit down and `potok push notes` when you are done.
+
+### Check your setup
+
+```bash
+potok doctor
+```
+
+`doctor` checks the config, whether the server is up, whether your API key is accepted, and for each vault:
+
+- whether its folder exists;
+- whether its passphrase is stored;
+- whether it is on the server;
+- whether it still uses the old, memory-hungry key derivation.
 
 ## Configuration
 
 ### Config file
 
-| OS | Path |
-|---|---|
-| Linux | `~/.potok/config.json` |
-| Windows | `%USERPROFILE%\.potok\config.json` |
+The config lives in the first of these that applies:
+
+1. `$POTOK_CONFIG_DIR/config.json`
+2. `$XDG_CONFIG_HOME/potok/config.json`
+3. `~/.potok/config.json` (`%USERPROFILE%\.potok\config.json` on Windows)
 
 ```json
 {
-  "api_url": "http://localhost:8080",
+  "server_url": "https://potok.example.com",
   "vaults": [
     {
       "name": "notes",
       "path": "/home/user/Documents/Obsidian/Notes",
-      "last_synced": ""
+      "last_synced_at": "2026-12-08T20:15:00Z",
+      "manifest_generation": 12
     }
   ]
 }
 ```
 
-### Sensitive data
+`manifest_generation` is the newest version of the vault this device has synced. The client uses it to refuse a server that serves an older copy.
 
-Passwords and API keys are stored in your OS keyring under the `potok` service — never in config files.
+Next to the config, `state/` holds one file per vault listing the content hashes from the last sync. Pull uses them to tell your changes from other devices' changes. Deleting a state file is safe: the next pull then just behaves like a first pull.
+
+### Keyring
+
+Passphrases and API keys are stored in your OS keyring under the `potok` service, never in the config file.
 
 | OS | Keyring backend |
 |---|---|
@@ -136,24 +206,30 @@ Passwords and API keys are stored in your OS keyring under the `potok` service �
 | Keyring entry | Value |
 |---|---|
 | `potok / api-key` | Your server API key |
-| `potok / vault:{name}` | Encryption password for that vault |
+| `potok / vault:<name>` | Encryption passphrase for that vault |
 
 ## Security
 
-- All encryption and decryption happens locally on your device.
-- The server only stores encrypted blobs — it never sees your passwords or plaintext.
-- Passwords and API keys are stored in your OS keyring, not in config files.
-- Encryption uses AES via `golang.org/x/crypto`.
+- **Encryption.** Every file and the vault's manifest (its list of file names, sizes and hashes) are encrypted with AES-256-GCM before upload.
+- **Key derivation.** The key comes from your passphrase through Argon2id with a per-vault salt: 3 passes, 64 MiB, 4 threads.
+  - Vaults created by older versions used 2 GiB. They are upgraded automatically on their next push.
+- **The server cannot forge or roll back content:**
+  - The client checks every downloaded file against the hash recorded in the encrypted manifest.
+  - It refuses a manifest older than the one it last synced.
+  - It refuses file paths that would land outside the vault folder.
+- **API keys** are stored on the server only as hashes. The server never sees passphrases.
+- **Accounts.** Registration is closed by default after the first (admin) account.
+- **Error messages.** Internal errors are logged on the server, not sent to clients.
 
 ## Roadmap
 
-- [x] CLI skeleton and local vault management
-- [x] OS keyring integration for passwords and API keys
-- [x] Push — encrypt and upload vaults
-- [x] Pull — download and decrypt vaults
-- [x] Automatic file watching and sync
-- [x] File-level sync (currently uploads entire vault)
-- [ ] Conflict detection and handling
+- [x] CLI and local vault management
+- [x] OS keyring integration for passphrases and API keys
+- [x] Push and pull with end-to-end encryption
+- [x] File-level sync: only changed files are uploaded
+- [x] Conflict detection and handling
+- [x] Cross-platform paths (Windows, macOS, Linux)
+- [ ] Automatic sync: watch the vault folder and pull/push on change
 - [ ] Version history
-- [ ] Web dashboard for server admin
+- [ ] Web dashboard for server admins
 - [ ] Cross-platform installers
