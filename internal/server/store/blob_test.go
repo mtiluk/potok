@@ -10,6 +10,12 @@ import (
 
 func newTestVault(t *testing.T, s *Store) Vault {
 	t.Helper()
+	_, v := newTestUserVault(t, s)
+	return v
+}
+
+func newTestUserVault(t *testing.T, s *Store) (User, Vault) {
+	t.Helper()
 	ctx := context.Background()
 	u, err := s.CreateUser(ctx, "a@example.com", "hunter2")
 	if err != nil {
@@ -19,7 +25,7 @@ func newTestVault(t *testing.T, s *Store) Vault {
 	if err != nil {
 		t.Fatalf("CreateVault: %v", err)
 	}
-	return v
+	return u, v
 }
 
 func TestPutBlobTwice(t *testing.T) {
@@ -94,4 +100,40 @@ func TestPruneBlobs(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestRekeyVault(t *testing.T) {
+	s := newTestStore(t)
+	u, v := newTestUserVault(t, s)
+	ctx := context.Background()
+	if _, err := s.PutManifest(ctx, v.ID, 0, []byte("old")); err != nil {
+		t.Fatal(err)
+	}
+	kdf := KDF{Salt: []byte("0123456789abcdef"), Time: 3, MemoryKiB: 65536, Threads: 4}
+
+	if _, err := s.RekeyVault(ctx, v.ID, kdf, 0, []byte("new")); !errors.Is(err, ErrManifestConflict) {
+		t.Fatalf("RekeyVault(stale generation) error = %v, want ErrManifestConflict", err)
+	}
+	got, err := s.VaultByName(ctx, u.ID, "notes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got.KDFSalt) == string(kdf.Salt) {
+		t.Fatal("a refused re-key changed the salt")
+	}
+
+	m, err := s.RekeyVault(ctx, v.ID, kdf, 1, []byte("new"))
+	if err != nil {
+		t.Fatalf("RekeyVault: %v", err)
+	}
+	if m.Generation != 2 || string(m.Ciphertext) != "new" {
+		t.Errorf("manifest after re-key = gen %d %q", m.Generation, m.Ciphertext)
+	}
+	got, err = s.VaultByName(ctx, u.ID, "notes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got.KDFSalt) != string(kdf.Salt) || got.KDFTime != 3 || got.KDFMemoryKiB != 65536 || got.KDFThreads != 4 {
+		t.Errorf("vault KDF after re-key = %x t=%d m=%d p=%d", got.KDFSalt, got.KDFTime, got.KDFMemoryKiB, got.KDFThreads)
+	}
 }

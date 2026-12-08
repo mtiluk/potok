@@ -60,6 +60,7 @@ func newTestEnv(t *testing.T) testEnv {
 	mux.Handle("POST /vaults/{name}/prune", handler.APIKeyAuth(http.HandlerFunc(handler.PruneBlobs)))
 	mux.Handle("PUT /vaults/{name}/manifest", handler.APIKeyAuth(http.HandlerFunc(handler.PutManifest)))
 	mux.Handle("GET /vaults/{name}/manifest", handler.APIKeyAuth(http.HandlerFunc(handler.GetManifest)))
+	mux.Handle("PUT /vaults/{name}/kdf", handler.APIKeyAuth(http.HandlerFunc(handler.RekeyVault)))
 	mux.Handle("GET /me", handler.APIKeyAuth(http.HandlerFunc(handler.Me)))
 
 	srv := httptest.NewServer(mux)

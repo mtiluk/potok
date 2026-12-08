@@ -56,7 +56,15 @@ func NewPushCmd() *cobra.Command {
 				return errors.New(color.RedString("Refusing the server's key derivation settings for vault %q: %v", name, err))
 			}
 
-			result, err := pushVaultFiles(client, name, v.Path, key, v.ManifestGeneration)
+			var result pushResult
+			if remote.KDFParams().NeedsUpgrade() {
+				// Vaults made before per-vault settings need 2 GiB of memory
+				// to unlock. Move this one to the lighter defaults, once.
+				fmt.Println(color.YellowString("Upgrading vault %q to lighter key derivation (64 MiB instead of 2 GiB). Every file is uploaded again, once.", name))
+				result, err = rekeyVaultFiles(client, name, v.Path, key, []byte(passphrase), v.ManifestGeneration)
+			} else {
+				result, err = pushVaultFiles(client, name, v.Path, key, v.ManifestGeneration)
+			}
 			if err != nil {
 				if errors.Is(err, transport.ErrConflict) || errors.Is(err, ErrRollback) || errors.Is(err, ErrBehind) {
 					return errors.New(color.RedString(err.Error()))

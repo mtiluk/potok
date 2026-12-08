@@ -29,6 +29,7 @@ type Store interface {
 	PruneBlobs(ctx context.Context, vaultID string, expectedGeneration int64, keep map[string]bool, cutoff time.Time) ([]string, error)
 	GetManifest(ctx context.Context, vaultID string) (store.Manifest, error)
 	PutManifest(ctx context.Context, vaultID string, expectedGeneration int64, ciphertext []byte) (store.Manifest, error)
+	RekeyVault(ctx context.Context, vaultID string, kdf store.KDF, expectedGeneration int64, ciphertext []byte) (store.Manifest, error)
 }
 
 type Handler struct {
