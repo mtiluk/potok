@@ -41,7 +41,7 @@ func fetchManifest(client *transport.Client, name string, key []byte, lastSeen i
 
 	plaintext, err := crypto.Decrypt(key, ciphertext)
 	if err != nil {
-		return protocol.Manifest{}, 0, false, fmt.Errorf("failed to decrypt manifest - wrong passphrase, or the ciphertext is corrupt: %w", err)
+		return protocol.Manifest{}, 0, false, fmt.Errorf("%w: failed to decrypt manifest - wrong passphrase, or the ciphertext is corrupt: %v", ErrFatal, err)
 	}
 	if err := json.Unmarshal(plaintext, &m); err != nil {
 		return protocol.Manifest{}, 0, false, fmt.Errorf("failed to parse decrypted manifest: %w", err)
@@ -80,7 +80,7 @@ func placeRemoteFiles(m protocol.Manifest, caseInsensitive bool) (placed []remot
 	for _, f := range m.Files {
 		local, err := vault.FromManifestPath(f.Path, legacy)
 		if errors.Is(err, vault.ErrUnsafePath) {
-			return nil, nil, nil, fmt.Errorf("refusing to sync: manifest %v", err)
+			return nil, nil, nil, fmt.Errorf("%w: refusing to sync: manifest %w", ErrFatal, err)
 		}
 		if err != nil {
 			unplaced = append(unplaced, f)
@@ -138,6 +138,9 @@ type pushResult struct {
 	Uploaded int
 	// Pruned is how many unused blobs the server deleted afterwards.
 	Pruned int
+	// NoChange means the server already matched the folder, so nothing was
+	// pushed and the generation did not move.
+	NoChange bool
 	// Warnings lists files that will not pull on every platform, and
 	// anything that went wrong after the push itself succeeded.
 	Warnings []string
@@ -187,7 +190,7 @@ func pushWith(client *transport.Client, name, root string, readKey, writeKey []b
 		return pushResult{}, err
 	}
 	if generation < lastSeen {
-		return pushResult{}, fmt.Errorf("%w (server is at generation %d, this device last synced %d)", ErrRollback, generation, lastSeen)
+		return pushResult{}, fmt.Errorf("%w: %w (server is at generation %d, this device last synced %d)", ErrFatal, ErrRollback, generation, lastSeen)
 	}
 	if generation > lastSeen {
 		return pushResult{}, fmt.Errorf("%w (server is at generation %d, this device last synced %d)", ErrBehind, generation, lastSeen)
@@ -310,6 +313,25 @@ func pushWith(client *transport.Client, name, root string, readKey, writeKey []b
 		}
 	}
 
+	// Nothing changed: don't make every device pull a new generation.
+	if rekey == nil && generation > 0 && sameFiles(remote.Files, manifest.Files) {
+		state.Generation = generation
+		result := pushResult{
+			Generation: generation,
+			Files:      len(files),
+			NoChange:   true,
+			Warnings:   vault.PortabilityWarnings(manifestPaths),
+			State:      state,
+		}
+		for _, p := range dropped {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("%q could not be stored on this computer and was pushed from an older potok, so it was left out; push from the device that has it to keep it", p))
+		}
+		if len(dropped) == 0 {
+			return result, nil
+		}
+		result.NoChange = false // dropping a file is a change
+	}
+
 	manifestJSON, err := json.Marshal(manifest)
 	if err != nil {
 		return pushResult{}, fmt.Errorf("failed to encode manifest: %w", err)
@@ -362,6 +384,28 @@ func pushWith(client *transport.Client, name, root string, readKey, writeKey []b
 	}
 
 	return result, nil
+}
+
+// sameFiles reports whether two manifests list the same files with the same
+// content. Modification times are ignored: touching a file is not a change.
+func sameFiles(a, b []protocol.ManifestFile) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	type entry struct{ blob, hash string }
+	m := make(map[string]entry, len(a))
+	for _, f := range a {
+		if f.Hash == "" {
+			return false // an old manifest without hashes; rewrite it once
+		}
+		m[f.Path] = entry{f.BlobID, f.Hash}
+	}
+	for _, f := range b {
+		if e, ok := m[f.Path]; !ok || e != (entry{f.BlobID, f.Hash}) {
+			return false
+		}
+	}
+	return true
 }
 
 // reencryptBlob downloads a blob, decrypts it with oldKey, and uploads it
@@ -472,12 +516,12 @@ func pullVaultFiles(client *transport.Client, name, root string, key []byte, las
 		}
 		plaintext, err := crypto.Decrypt(key, ciphertext)
 		if err != nil {
-			return nil, "", fmt.Errorf("failed to decrypt %s - wrong passphrase, or the blob is corrupt: %w", f.local, err)
+			return nil, "", fmt.Errorf("%w: failed to decrypt %s - wrong passphrase, or the blob is corrupt: %v", ErrFatal, f.local, err)
 		}
 		sum := sha256.Sum256(plaintext)
 		hash := hex.EncodeToString(sum[:])
 		if f.Hash != "" && f.Hash != hash {
-			return nil, "", fmt.Errorf("%s does not match the manifest's hash", f.local)
+			return nil, "", fmt.Errorf("%w: %s does not match the manifest's hash", ErrFatal, f.local)
 		}
 		return plaintext, hash, nil
 	}
@@ -613,10 +657,10 @@ func removeEmptyParents(root *os.Root, rel string) {
 // with the newest generation this device has seen.
 func checkManifestGeneration(inner, server, lastSeen int64) error {
 	if inner != 0 && inner != server {
-		return fmt.Errorf("manifest says generation %d but the server reported %d", inner, server)
+		return fmt.Errorf("%w: manifest says generation %d but the server reported %d", ErrFatal, inner, server)
 	}
 	if inner < lastSeen {
-		return fmt.Errorf("%w (server offered generation %d, this device last synced %d)", ErrRollback, inner, lastSeen)
+		return fmt.Errorf("%w: %w (server offered generation %d, this device last synced %d)", ErrFatal, ErrRollback, inner, lastSeen)
 	}
 	return nil
 }

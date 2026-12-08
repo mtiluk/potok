@@ -35,7 +35,7 @@ func ScanVault(dir string) ([]FileInfo, error) {
 			return fmt.Errorf("vault: walk %s: %w", path, err)
 		}
 
-		if isOSJunk(d.Name()) && path != dir {
+		if Ignored(d.Name()) && path != dir {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -109,4 +109,10 @@ func hashFile(path string) (string, error) {
 	}
 
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// Ignored reports whether a file or folder name is never synced: files and
+// folders the OS creates on its own, and potok's own temporary files.
+func Ignored(name string) bool {
+	return isOSJunk(name) || strings.HasPrefix(name, ".potok-")
 }

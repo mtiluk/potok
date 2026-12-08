@@ -15,6 +15,7 @@ For more detail, check out the [Potok Docs](https://potok-docs.vercel.app/).
 - **Safe multi-device sync.**
   - Pull merges remote changes without losing local ones: conflicting edits are kept side by side, and deletions follow you.
   - Push only uploads files that changed.
+- **Automatic sync.** `potok watch` pushes your edits seconds after you make them and brings in other devices' changes, and it rides out server outages.
 - **Cross-platform.** Windows, macOS and Linux, including vaults synced between them. File names that one OS cannot store are skipped there and kept on the server.
 - **Secure key storage.** Passphrases and API keys live in your OS keyring (Windows Credential Manager, macOS Keychain, Linux Secret Service).
 - **Free and open source.** No file count limits and no paywalls.
@@ -31,6 +32,7 @@ For more detail, check out the [Potok Docs](https://potok-docs.vercel.app/).
 | `potok remote-delete <name>` | Delete a vault and all its files from the server |
 | `potok push <name>` | Encrypt and upload a vault's changes |
 | `potok pull <name>` | Download and merge a vault's changes |
+| `potok watch <name>` | Keep a vault in sync automatically until stopped |
 | `potok doctor` | Check your config, server, API key and vaults |
 
 ## Running the server
@@ -150,7 +152,24 @@ potok pull notes
 
 The first pull on a device never deletes anything. Any file that differs from the server's version gets a conflict copy.
 
-A typical routine on each device is `potok pull notes` when you sit down and `potok push notes` when you are done.
+To sync by hand, run `potok pull notes` when you sit down and `potok push notes` when you are done. Or let `watch` do it.
+
+### Sync automatically
+
+```bash
+potok watch notes
+```
+
+`watch` keeps the vault in sync until you press Ctrl+C:
+
+- **Your changes** are pushed a few seconds after you stop editing (`--debounce`, default `5s`). A burst of saves becomes one push, and a long stream of edits is still pushed at least once a minute.
+- **Other devices' changes** are checked for every `--interval` (default `1m`), and on every push.
+- **Pull first:** every sync pulls before it pushes, so other devices' changes are merged by the rules above, including conflict copies, before anything is sent.
+- **Errors:** network errors and server outages are retried with increasing waits (up to 5 minutes), and edits made meanwhile are sent when the server is back.
+  - `watch` stops only for problems retrying cannot fix: a wrong passphrase, or a server offering an older or tampered copy of the vault.
+- **Manual commands:** you can still run `push` and `pull` while `watch` is running. A per-vault lock keeps them from syncing at the same moment.
+
+To keep it running in the background, start it from your OS's service manager (a systemd user service, launchd agent or Task Scheduler task). `init` and `vault-add` also accept their answers on standard input when no terminal is attached, so setup can be scripted.
 
 ### Check your setup
 
@@ -229,7 +248,7 @@ Passphrases and API keys are stored in your OS keyring under the `potok` service
 - [x] File-level sync: only changed files are uploaded
 - [x] Conflict detection and handling
 - [x] Cross-platform paths (Windows, macOS, Linux)
-- [ ] Automatic sync: watch the vault folder and pull/push on change
+- [x] Automatic sync (`potok watch`)
 - [ ] Version history
 - [ ] Web dashboard for server admins
 - [ ] Cross-platform installers

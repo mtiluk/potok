@@ -31,6 +31,7 @@ func newRootCmd() *cobra.Command {
 		commands.NewRemoteDeleteCmd(),
 		commands.NewPushCmd(),
 		commands.NewPullCmd(),
+		commands.NewWatchCmd(),
 	)
 
 	return root
