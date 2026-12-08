@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -65,8 +67,8 @@ func TestVaultsListShowsRegisteredVaults(t *testing.T) {
 	cfg := &config.Config{
 		ServerURL: "https://potok.example.com",
 		Vaults: []config.Vault{
-			{Name: "notes", Path: "/home/user/notes"},
-			{Name: "journal", Path: "/home/user/journal", LastSyncedAt: &synced},
+			{Name: "notes", Path: absPath("home", "user", "notes")},
+			{Name: "journal", Path: absPath("home", "user", "journal"), LastSyncedAt: &synced},
 		},
 	}
 	if err := config.Save(cfg); err != nil {
@@ -79,7 +81,7 @@ func TestVaultsListShowsRegisteredVaults(t *testing.T) {
 		}
 	})
 
-	for _, want := range []string{"notes", "/home/user/notes", "never", "journal", "/home/user/journal"} {
+	for _, want := range []string{"notes", absPath("home", "user", "notes"), "never", "journal", absPath("home", "user", "journal")} {
 		if !bytes.Contains([]byte(out), []byte(want)) {
 			t.Errorf("output = %q, want it to contain %q", out, want)
 		}
@@ -96,4 +98,14 @@ func TestLastSyncedString(t *testing.T) {
 	if got == "never" || got == "" {
 		t.Errorf("lastSyncedString(%v) = %q, want a formatted timestamp", ts, got)
 	}
+}
+
+// absPath builds an absolute path that is valid on this OS, such as
+// /home/user/notes or C:\home\user\notes.
+func absPath(elem ...string) string {
+	root := string(filepath.Separator)
+	if runtime.GOOS == "windows" {
+		root = `C:\`
+	}
+	return filepath.Join(append([]string{root}, elem...)...)
 }

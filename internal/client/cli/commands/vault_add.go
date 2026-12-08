@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/fatih/color"
@@ -106,8 +107,12 @@ func resolveVaultPath(input string) (string, error) {
 	return abs, nil
 }
 
+// expandHome replaces a leading "~" with the user's home folder. "~/" works
+// everywhere; on Windows "~\" does too.
 func expandHome(path string) (string, error) {
-	if path != "~" && !strings.HasPrefix(path, "~/") {
+	isHome := path == "~" || strings.HasPrefix(path, "~/") ||
+		(runtime.GOOS == "windows" && strings.HasPrefix(path, `~\`))
+	if !isHome {
 		return path, nil
 	}
 

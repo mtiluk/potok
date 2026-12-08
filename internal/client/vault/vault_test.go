@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -125,6 +126,9 @@ func TestScanVaultPathIsAFile(t *testing.T) {
 }
 
 func TestScanVaultUnreadableSubdirSurfacesError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows ignores Unix permission bits, so chmod cannot make a folder unreadable")
+	}
 	if os.Getuid() == 0 {
 		t.Skip("running as root - permission bits don't block access")
 	}
@@ -160,6 +164,36 @@ func TestScanVaultDirectoriesAreNotEntries(t *testing.T) {
 	for _, f := range files {
 		if f.Path == "notes" {
 			t.Errorf("directory %q was included as a file entry", f.Path)
+		}
+	}
+}
+
+func TestScanVaultSkipsOSJunk(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "note.md", []byte("x"))
+	writeFile(t, root, ".DS_Store", []byte("x"))
+	writeFile(t, root, "sub/Thumbs.db", []byte("x"))
+	writeFile(t, root, "sub/desktop.ini", []byte("x"))
+	writeFile(t, root, "sub/._note.md", []byte("x"))
+	writeFile(t, root, ".Spotlight-V100/store.db", []byte("x"))
+	writeFile(t, root, "sub/kept.md", []byte("x"))
+	writeFile(t, root, ".obsidian/app.json", []byte("{}"))
+
+	files, err := ScanVault(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, f := range files {
+		got[filepath.ToSlash(f.Path)] = true
+	}
+	want := []string{"note.md", "sub/kept.md", ".obsidian/app.json"}
+	if len(got) != len(want) {
+		t.Errorf("ScanVault found %v, want exactly %v", got, want)
+	}
+	for _, w := range want {
+		if !got[w] {
+			t.Errorf("ScanVault skipped %s", w)
 		}
 	}
 }

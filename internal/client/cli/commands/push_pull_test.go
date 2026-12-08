@@ -97,11 +97,11 @@ func vaultKey(t *testing.T, client *transport.Client, vaultName, passphrase stri
 
 func pushVault(t *testing.T, client *transport.Client, vaultName, vaultPath, passphrase string) int64 {
 	t.Helper()
-	generation, _, err := pushVaultFiles(client, vaultName, vaultPath, vaultKey(t, client, vaultName, passphrase), 0)
+	result, err := pushVaultFiles(client, vaultName, vaultPath, vaultKey(t, client, vaultName, passphrase), 0)
 	if err != nil {
 		t.Fatalf("pushVaultFiles: %v", err)
 	}
-	return generation
+	return result.Generation
 }
 
 func pullVault(client *transport.Client, vaultName, destPath, passphrase string) error {
@@ -118,7 +118,7 @@ func pullVault(client *transport.Client, vaultName, destPath, passphrase string)
 		return err
 	}
 
-	_, _, err = pullVaultFiles(client, vaultName, destPath, key, 0)
+	_, err = pullVaultFiles(client, vaultName, destPath, key, 0)
 	if errors.Is(err, errNoManifest) {
 		return nil
 	}
