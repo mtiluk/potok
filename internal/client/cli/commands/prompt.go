@@ -45,6 +45,16 @@ func promptPassphrase(label string) (string, error) {
 
 func promptHidden(label string) (string, error) {
 	fmt.Print(promptLabel.Sprint(label) + ": ")
+	// Without a terminal (input piped in by a script or service manager)
+	// there is nothing to hide the input from; read a line.
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
+		input, err := stdin.ReadString('\n')
+		fmt.Println()
+		if err != nil && input == "" {
+			return "", err
+		}
+		return strings.TrimRight(input, "\r\n"), nil
+	}
 	input, err := term.ReadPassword(int(os.Stdin.Fd()))
 	fmt.Println()
 	if err != nil {

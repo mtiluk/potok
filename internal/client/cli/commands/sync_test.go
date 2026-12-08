@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -171,6 +172,7 @@ func TestPushRecordsGenerationInsideManifest(t *testing.T) {
 	key := vaultKey(t, client, "notes", "hunter2")
 
 	for want := int64(1); want <= 2; want++ {
+		writeVaultFile(t, src, "a.md", []byte(fmt.Sprintf("version %d", want)))
 		res, err := pushVaultFiles(client, "notes", src, key, want-1)
 		if err != nil {
 			t.Fatal(err)

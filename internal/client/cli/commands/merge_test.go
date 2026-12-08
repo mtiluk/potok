@@ -229,8 +229,10 @@ func TestPushUploadsOnlyChangedFiles(t *testing.T) {
 		t.Fatalf("first push uploaded %d, want 3", res.Uploaded)
 	}
 
-	if res := a.push(); res.Uploaded != 0 {
-		t.Errorf("unchanged push uploaded %d, want 0", res.Uploaded)
+	before := a.gen
+	if res := a.push(); res.Uploaded != 0 || !res.NoChange || res.Generation != before {
+		t.Errorf("unchanged push: uploaded %d, no-change %v, generation %d -> %d; want nothing pushed",
+			res.Uploaded, res.NoChange, before, res.Generation)
 	}
 
 	a.write("two.md", "2 changed")
