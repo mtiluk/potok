@@ -58,7 +58,7 @@ func NewPushCmd() *cobra.Command {
 
 			result, err := pushVaultFiles(client, name, v.Path, key, v.ManifestGeneration)
 			if err != nil {
-				if errors.Is(err, transport.ErrConflict) || errors.Is(err, ErrRollback) {
+				if errors.Is(err, transport.ErrConflict) || errors.Is(err, ErrRollback) || errors.Is(err, ErrBehind) {
 					return errors.New(color.RedString(err.Error()))
 				}
 				return err
@@ -71,10 +71,14 @@ func NewPushCmd() *cobra.Command {
 				return fmt.Errorf("pushed, but failed to record the sync locally: %w", err)
 			}
 
+			if err := saveSyncState(name, result.State); err != nil {
+				return fmt.Errorf("pushed, but failed to record the sync locally: %w", err)
+			}
+
 			for _, w := range result.Warnings {
 				fmt.Println(color.YellowString("Warning: %s", w))
 			}
-			fmt.Println(color.GreenString("Pushed %d file(s) from vault %q.", result.Files, name))
+			fmt.Println(color.GreenString("Pushed vault %q: %d file(s), %d changed.", name, result.Files, result.Uploaded))
 			return nil
 		},
 	}

@@ -54,6 +54,12 @@ func NewHandler(s Store, bs blobstore.Store) *Handler {
 	return &Handler{store: s, blobStore: bs}
 }
 
+// SetPruneGrace sets how long newly uploaded blobs are safe from pruning.
+// Zero means DefaultPruneGrace; a negative duration means no grace at all.
+func (h *Handler) SetPruneGrace(d time.Duration) {
+	h.pruneGrace = d
+}
+
 // SetOpenRegistration sets whether anyone may register (ALLOW_REGISTRATION).
 func (h *Handler) SetOpenRegistration(open bool) {
 	h.openRegistration = open

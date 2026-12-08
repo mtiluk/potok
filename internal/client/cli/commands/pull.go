@@ -59,7 +59,12 @@ func NewPullCmd() *cobra.Command {
 				return errors.New(color.RedString("Refusing the server's key derivation settings for vault %q: %v", name, err))
 			}
 
-			result, err := pullVaultFiles(client, name, v.Path, key, v.ManifestGeneration)
+			state, err := loadSyncState(name)
+			if err != nil {
+				return err
+			}
+
+			result, err := pullVaultFiles(client, name, v.Path, key, v.ManifestGeneration, baseFor(state, v.ManifestGeneration))
 			if errors.Is(err, errNoManifest) {
 				fmt.Println(color.YellowString("Vault %q has no manifest yet - nothing to pull.", name))
 				return nil
@@ -75,10 +80,24 @@ func NewPullCmd() *cobra.Command {
 				return fmt.Errorf("pulled, but failed to record the sync locally: %w", err)
 			}
 
+			if err := saveSyncState(name, result.State); err != nil {
+				return fmt.Errorf("pulled, but failed to record the sync locally: %w", err)
+			}
+
+			for _, p := range result.Deleted {
+				fmt.Println(color.YellowString("Deleted %s (deleted on another device)", p))
+			}
+			for _, p := range result.Conflicts {
+				fmt.Println(color.YellowString("Conflict: changed here and on another device; the other version is in %s", p))
+			}
+			for _, k := range result.Kept {
+				fmt.Println(color.YellowString("Kept %s", k))
+			}
 			for _, skipped := range result.Skipped {
 				fmt.Println(color.YellowString("Skipped %s", skipped))
 			}
-			fmt.Println(color.GreenString("Pulled %d file(s) into vault %q.", result.Files, name))
+			fmt.Println(color.GreenString("Pulled vault %q: %d file(s) updated, %d deleted, %d conflict(s).",
+				name, len(result.Written), len(result.Deleted), len(result.Conflicts)))
 			if len(result.Skipped) > 0 {
 				fmt.Println(color.YellowString("%d file(s) could not be stored on this computer; they are still safe on the server.", len(result.Skipped)))
 			}

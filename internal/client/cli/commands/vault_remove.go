@@ -38,6 +38,10 @@ func NewVaultRemoveCmd() *cobra.Command {
 				return err
 			}
 
+			if err := deleteSyncState(name); err != nil {
+				return fmt.Errorf("removed vault %q, but failed to delete its sync state: %w", name, err)
+			}
+
 			fmt.Println(color.GreenString("Removed vault %q and its stored passphrase.", name))
 			return nil
 		},

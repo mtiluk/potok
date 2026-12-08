@@ -78,7 +78,7 @@ Shows all vaults registered on this device with their path and last sync time.
 potok push notes
 ```
 
-Encrypts and uploads the vault to your server. Creates the remote vault automatically on first push.
+Encrypts and uploads the vault to your server. Creates the remote vault automatically on first push. Only files that changed since the last push are uploaded, and file versions nothing refers to any more are deleted from the server afterwards. If another device has pushed since this one last synced, the push is refused until you pull.
 
 ### Pull a vault from the server
 
@@ -86,7 +86,12 @@ Encrypts and uploads the vault to your server. Creates the remote vault automati
 potok pull notes --dest ~/Documents/Obsidian/Notes
 ```
 
-Downloads and decrypts a vault into the specified directory.
+Downloads and decrypts the server's changes into the vault's folder without losing local ones:
+
+- Files changed only on another device are updated, with their original modification time.
+- Files changed only here are left for the next push.
+- Files changed on both sides keep the local version; the other one is saved beside it as `name.sync-conflict-<date>-<time>.md`.
+- Files deleted on another device are deleted here, unless they were changed here too.
 
 ### Sync a vault
 

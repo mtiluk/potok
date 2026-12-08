@@ -23,4 +23,8 @@ type ManifestFile struct {
 	BlobID  string    `json:"blob_id"`
 	Size    int64     `json:"size"`
 	ModTime time.Time `json:"mod_time"`
+	// Hash is the hex SHA-256 of the file's plaintext. Clients use it to
+	// skip re-uploading unchanged files and to tell which side changed a
+	// file. Manifests pushed before it existed leave it empty.
+	Hash string `json:"hash,omitempty"`
 }

@@ -60,7 +60,7 @@ func TestPullRefusesPathsOutsideVault(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			_, err := pullVaultFiles(client, "notes", dest, key, 0)
+			_, err := pullVaultFiles(client, "notes", dest, key, 0, nil)
 			if err == nil || !strings.Contains(err.Error(), "outside the vault folder") {
 				t.Fatalf("pull error = %v, want a refusal", err)
 			}
@@ -86,7 +86,7 @@ func TestPullRefusesEscapeThroughSymlink(t *testing.T) {
 		t.Skipf("cannot create a directory link here: %v", err)
 	}
 
-	if _, err := pullVaultFiles(client, "notes", dest, key, 0); err == nil {
+	if _, err := pullVaultFiles(client, "notes", dest, key, 0, nil); err == nil {
 		t.Fatal("pull followed a symlink out of the vault")
 	}
 	if _, err := os.Stat(filepath.Join(outside, "escaped.txt")); !os.IsNotExist(err) {
@@ -118,7 +118,7 @@ func TestPullRefusesReplayedManifest(t *testing.T) {
 	}
 
 	key := vaultKey(t, env.client, "notes", "hunter2")
-	_, err = pullVaultFiles(env.client, "notes", t.TempDir(), key, 2)
+	_, err = pullVaultFiles(env.client, "notes", t.TempDir(), key, 2, nil)
 	if err == nil {
 		t.Fatal("pull accepted a replayed manifest")
 	}
@@ -178,7 +178,7 @@ func TestPushRecordsGenerationInsideManifest(t *testing.T) {
 		if got := res.Generation; got != want {
 			t.Fatalf("push returned generation %d, want %d", got, want)
 		}
-		pulled, err := pullVaultFiles(client, "notes", t.TempDir(), key, want)
+		pulled, err := pullVaultFiles(client, "notes", t.TempDir(), key, want, nil)
 		if err != nil || pulled.Generation != want {
 			t.Fatalf("pull = generation %d, %v; want %d", pulled.Generation, err, want)
 		}
@@ -215,7 +215,7 @@ func TestPullRefusesSwappedBlobs(t *testing.T) {
 	}
 
 	key := vaultKey(t, env.client, "notes", "hunter2")
-	_, err = pullVaultFiles(env.client, "notes", t.TempDir(), key, 0)
+	_, err = pullVaultFiles(env.client, "notes", t.TempDir(), key, 0, nil)
 	if !errors.Is(err, transport.ErrBlobMismatch) {
 		t.Fatalf("pull error = %v, want ErrBlobMismatch", err)
 	}
@@ -301,7 +301,7 @@ func TestPullLegacyWindowsManifest(t *testing.T) {
 	pushRawManifest(t, client, key, 0, `Daily\note.md`)
 
 	dest := t.TempDir()
-	if _, err := pullVaultFiles(client, "notes", dest, key, 0); err != nil {
+	if _, err := pullVaultFiles(client, "notes", dest, key, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(filepath.Join(dest, "Daily", "note.md"))
@@ -319,7 +319,7 @@ func TestPullSkipsNamesThisSystemCannotStore(t *testing.T) {
 	pushRawManifest(t, client, key, protocol.ManifestVersion, "ok.md", "meeting 10:30.md")
 
 	dest := t.TempDir()
-	res, err := pullVaultFiles(client, "notes", dest, key, 0)
+	res, err := pullVaultFiles(client, "notes", dest, key, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +351,7 @@ func TestPullHandlesCaseCollisions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res, err := pullVaultFiles(client, "notes", dest, key, 0)
+	res, err := pullVaultFiles(client, "notes", dest, key, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
