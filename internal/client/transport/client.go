@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 )
 
 type Client struct {
@@ -14,7 +15,9 @@ type Client struct {
 }
 
 func New(serverURL, apiKey string) *Client {
-	return &Client{serverURL: serverURL, apiKey: apiKey}
+	// "https://host/" + "/vaults" would send "//vaults", which the server
+	// answers with a redirect rather than the request.
+	return &Client{serverURL: strings.TrimRight(serverURL, "/"), apiKey: apiKey}
 }
 
 func (c *Client) Request(method, path string) (*http.Response, error) {

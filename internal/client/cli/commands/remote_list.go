@@ -42,6 +42,9 @@ func NewRemoteListCmd() *cobra.Command {
 				return errors.New(color.RedString("Failed to list vaults: %s", response.Status))
 			}
 
+			if len(vaults) == 0 {
+				fmt.Println("No vaults on the server yet.")
+			}
 			for _, vault := range vaults {
 				fmt.Println(vault.Name)
 			}

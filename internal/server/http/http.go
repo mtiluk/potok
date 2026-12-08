@@ -32,6 +32,11 @@ type Store interface {
 	RekeyVault(ctx context.Context, vaultID string, kdf store.KDF, expectedGeneration int64, ciphertext []byte) (store.Manifest, error)
 }
 
+// vaultNamePattern is what a vault name may look like: 1-64 characters, none
+// of them a path separator, a character Windows forbids in file names, or a
+// space, and not starting with a dot or a dash.
+var vaultNamePattern = regexp.MustCompile(`^[^/\\:*?"<>| .-][^/\\:*?"<>| ]{0,63}$`)
+
 type Handler struct {
 	store     Store
 	blobStore blobstore.Store
@@ -204,7 +209,7 @@ func (h *Handler) CreateVault(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if body.Name == "" || !regexp.MustCompile(`^[^/\\:*?"<>| .-][^/\\:*?"<>| ]{0,63}$`).MatchString(body.Name) {
+	if !vaultNamePattern.MatchString(body.Name) {
 		http.Error(w, "name is required", http.StatusBadRequest)
 		return
 	}
