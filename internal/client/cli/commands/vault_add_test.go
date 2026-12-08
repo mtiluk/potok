@@ -3,6 +3,7 @@ package commands
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -21,6 +22,13 @@ func TestExpandHome(t *testing.T) {
 		{"/absolute/path", "/absolute/path"},
 		{"relative/path", "relative/path"},
 		{"~notuser", "~notuser"},
+	}
+
+	if runtime.GOOS == "windows" {
+		tests = append(tests, struct {
+			input string
+			want  string
+		}{`~\notes`, filepath.Join(home, "notes")})
 	}
 
 	for _, tt := range tests {

@@ -32,7 +32,7 @@ func pushCraftedManifest(t *testing.T, client *transport.Client, key []byte, pat
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := protocol.Manifest{Generation: generation + 1}
+	m := protocol.Manifest{Version: protocol.ManifestVersion, Generation: generation + 1}
 	for _, p := range paths {
 		m.Files = append(m.Files, protocol.ManifestFile{Path: p, BlobID: blobID})
 	}
@@ -60,7 +60,7 @@ func TestPullRefusesPathsOutsideVault(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			_, _, err := pullVaultFiles(client, "notes", dest, key, 0)
+			_, err := pullVaultFiles(client, "notes", dest, key, 0)
 			if err == nil || !strings.Contains(err.Error(), "outside the vault folder") {
 				t.Fatalf("pull error = %v, want a refusal", err)
 			}
@@ -86,7 +86,7 @@ func TestPullRefusesEscapeThroughSymlink(t *testing.T) {
 		t.Skipf("cannot create a directory link here: %v", err)
 	}
 
-	if _, _, err := pullVaultFiles(client, "notes", dest, key, 0); err == nil {
+	if _, err := pullVaultFiles(client, "notes", dest, key, 0); err == nil {
 		t.Fatal("pull followed a symlink out of the vault")
 	}
 	if _, err := os.Stat(filepath.Join(outside, "escaped.txt")); !os.IsNotExist(err) {
@@ -118,7 +118,7 @@ func TestPullRefusesReplayedManifest(t *testing.T) {
 	}
 
 	key := vaultKey(t, env.client, "notes", "hunter2")
-	_, _, err = pullVaultFiles(env.client, "notes", t.TempDir(), key, 2)
+	_, err = pullVaultFiles(env.client, "notes", t.TempDir(), key, 2)
 	if err == nil {
 		t.Fatal("pull accepted a replayed manifest")
 	}
@@ -158,7 +158,7 @@ func TestPushRefusesServerBehindLastSync(t *testing.T) {
 	key := vaultKey(t, client, "notes", "hunter2")
 
 	// This device last synced generation 5, but the server has nothing.
-	_, _, err := pushVaultFiles(client, "notes", src, key, 5)
+	_, err := pushVaultFiles(client, "notes", src, key, 5)
 	if !errors.Is(err, ErrRollback) {
 		t.Fatalf("push error = %v, want ErrRollback", err)
 	}
@@ -171,16 +171,16 @@ func TestPushRecordsGenerationInsideManifest(t *testing.T) {
 	key := vaultKey(t, client, "notes", "hunter2")
 
 	for want := int64(1); want <= 2; want++ {
-		got, _, err := pushVaultFiles(client, "notes", src, key, want-1)
+		res, err := pushVaultFiles(client, "notes", src, key, want-1)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got != want {
+		if got := res.Generation; got != want {
 			t.Fatalf("push returned generation %d, want %d", got, want)
 		}
-		gen, _, err := pullVaultFiles(client, "notes", t.TempDir(), key, want)
-		if err != nil || gen != want {
-			t.Fatalf("pull = generation %d, %v; want %d", gen, err, want)
+		pulled, err := pullVaultFiles(client, "notes", t.TempDir(), key, want)
+		if err != nil || pulled.Generation != want {
+			t.Fatalf("pull = generation %d, %v; want %d", pulled.Generation, err, want)
 		}
 	}
 }
@@ -215,7 +215,7 @@ func TestPullRefusesSwappedBlobs(t *testing.T) {
 	}
 
 	key := vaultKey(t, env.client, "notes", "hunter2")
-	_, _, err = pullVaultFiles(env.client, "notes", t.TempDir(), key, 0)
+	_, err = pullVaultFiles(env.client, "notes", t.TempDir(), key, 0)
 	if !errors.Is(err, transport.ErrBlobMismatch) {
 		t.Fatalf("pull error = %v, want ErrBlobMismatch", err)
 	}
@@ -229,4 +229,167 @@ func linkDir(target, link string) error {
 		return err
 	}
 	return exec.Command("cmd", "/c", "mklink", "/J", link, target).Run()
+}
+
+// pushRawManifest pushes a manifest with the given version and paths,
+// each pointing at its own blob containing the path itself.
+func pushRawManifest(t *testing.T, client *transport.Client, key []byte, version int, paths ...string) {
+	t.Helper()
+	generation, err := client.CurrentManifestGeneration("notes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := protocol.Manifest{Version: version, Generation: generation + 1}
+	if version == 0 {
+		m.Generation = 0 // legacy manifests had no generation either
+	}
+	for _, p := range paths {
+		ciphertext, err := crypto.Encrypt(key, []byte(p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		blobID, err := client.UploadBlob("notes", ciphertext)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Files = append(m.Files, protocol.ManifestFile{Path: p, BlobID: blobID})
+	}
+	manifestJSON, _ := json.Marshal(m)
+	manifestCiphertext, err := crypto.Encrypt(key, manifestJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.PutManifest("notes", generation, manifestCiphertext); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPushStoresPortablePaths(t *testing.T) {
+	client := newTestServer(t)
+	key := vaultKey(t, client, "notes", "hunter2")
+	src := t.TempDir()
+	writeVaultFile(t, src, filepath.Join("Daily", "2026", "note.md"), []byte("hi"))
+
+	if _, err := pushVaultFiles(client, "notes", src, key, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	ciphertext, _, _, err := client.FetchManifest("notes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := crypto.Decrypt(key, ciphertext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m protocol.Manifest
+	if err := json.Unmarshal(plain, &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.Version != protocol.ManifestVersion {
+		t.Errorf("manifest version = %d, want %d", m.Version, protocol.ManifestVersion)
+	}
+	if len(m.Files) != 1 || m.Files[0].Path != "Daily/2026/note.md" {
+		t.Errorf("manifest paths = %+v, want Daily/2026/note.md", m.Files)
+	}
+}
+
+func TestPullLegacyWindowsManifest(t *testing.T) {
+	client := newTestServer(t)
+	key := vaultKey(t, client, "notes", "hunter2")
+	// What a Windows client pushed before paths were portable.
+	pushRawManifest(t, client, key, 0, `Daily\note.md`)
+
+	dest := t.TempDir()
+	if _, err := pullVaultFiles(client, "notes", dest, key, 0); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(dest, "Daily", "note.md"))
+	if err != nil {
+		t.Fatalf("legacy backslash path was not pulled into a subfolder: %v", err)
+	}
+	if string(got) != `Daily\note.md` {
+		t.Errorf("content = %q", got)
+	}
+}
+
+func TestPullSkipsNamesThisSystemCannotStore(t *testing.T) {
+	client := newTestServer(t)
+	key := vaultKey(t, client, "notes", "hunter2")
+	pushRawManifest(t, client, key, protocol.ManifestVersion, "ok.md", "meeting 10:30.md")
+
+	dest := t.TempDir()
+	res, err := pullVaultFiles(client, "notes", dest, key, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dest, "ok.md")); err != nil {
+		t.Errorf("ok.md was not pulled: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		if res.Files != 1 || len(res.Skipped) != 1 || !strings.Contains(res.Skipped[0], "10:30") {
+			t.Errorf("on Windows: files %d, skipped %v; want 1 file and the colon name skipped", res.Files, res.Skipped)
+		}
+	} else if res.Files != 2 || len(res.Skipped) != 0 {
+		t.Errorf("on %s: files %d, skipped %v; want both files", runtime.GOOS, res.Files, res.Skipped)
+	}
+}
+
+func TestPullHandlesCaseCollisions(t *testing.T) {
+	client := newTestServer(t)
+	key := vaultKey(t, client, "notes", "hunter2")
+	pushRawManifest(t, client, key, protocol.ManifestVersion, "Note.md", "note.md")
+
+	dest := t.TempDir()
+	root, err := os.OpenRoot(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	insensitive, err := isCaseInsensitive(root)
+	root.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := pullVaultFiles(client, "notes", dest, key, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if insensitive {
+		if res.Files != 1 || len(res.Skipped) != 1 {
+			t.Fatalf("case-insensitive filesystem: files %d, skipped %v; want 1 and 1", res.Files, res.Skipped)
+		}
+		got, _ := os.ReadFile(filepath.Join(dest, "Note.md"))
+		if string(got) != "Note.md" {
+			t.Errorf("the first file was overwritten by the second: content %q", got)
+		}
+	} else if res.Files != 2 || len(res.Skipped) != 0 {
+		t.Fatalf("case-sensitive filesystem: files %d, skipped %v; want both", res.Files, res.Skipped)
+	}
+
+	// The probe file is cleaned up.
+	entries, _ := os.ReadDir(dest)
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".potok-") {
+			t.Errorf("probe file %s left behind", e.Name())
+		}
+	}
+}
+
+func TestPushWarnsAboutUnportableNames(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("cannot create a file named with a colon on Windows")
+	}
+	client := newTestServer(t)
+	key := vaultKey(t, client, "notes", "hunter2")
+	src := t.TempDir()
+	writeVaultFile(t, src, "meeting 10:30.md", []byte("x"))
+
+	res, err := pushVaultFiles(client, "notes", src, key, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "Windows") {
+		t.Errorf("warnings = %v, want one about Windows", res.Warnings)
+	}
 }

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -32,6 +33,13 @@ func ScanVault(dir string) ([]FileInfo, error) {
 	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return fmt.Errorf("vault: walk %s: %w", path, err)
+		}
+
+		if isOSJunk(d.Name()) && path != dir {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 
 		if !d.IsDir() {
@@ -64,6 +72,28 @@ func ScanVault(dir string) ([]FileInfo, error) {
 	}
 
 	return files, nil
+}
+
+// osJunkNames are files and folders operating systems create on their own.
+// They are not part of a vault, and syncing them would litter other platforms
+// with them (.DS_Store on Windows, Thumbs.db on macOS).
+var osJunkNames = map[string]bool{
+	".DS_Store":                 true, // macOS Finder
+	".Spotlight-V100":           true, // macOS
+	".Trashes":                  true, // macOS
+	".fseventsd":                true, // macOS
+	".TemporaryItems":           true, // macOS
+	"Thumbs.db":                 true, // Windows Explorer
+	"ehthumbs.db":               true, // Windows
+	"desktop.ini":               true, // Windows Explorer
+	"$RECYCLE.BIN":              true, // Windows
+	"System Volume Information": true, // Windows
+	".directory":                true, // KDE Dolphin
+}
+
+func isOSJunk(name string) bool {
+	// "._name" files are AppleDouble metadata macOS writes on non-Apple filesystems.
+	return osJunkNames[name] || strings.HasPrefix(name, "._")
 }
 
 func hashFile(path string) (string, error) {

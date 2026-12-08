@@ -59,7 +59,7 @@ func NewPullCmd() *cobra.Command {
 				return errors.New(color.RedString("Refusing the server's key derivation settings for vault %q: %v", name, err))
 			}
 
-			generation, count, err := pullVaultFiles(client, name, v.Path, key, v.ManifestGeneration)
+			result, err := pullVaultFiles(client, name, v.Path, key, v.ManifestGeneration)
 			if errors.Is(err, errNoManifest) {
 				fmt.Println(color.YellowString("Vault %q has no manifest yet - nothing to pull.", name))
 				return nil
@@ -69,13 +69,19 @@ func NewPullCmd() *cobra.Command {
 			}
 
 			now := time.Now()
-			v.ManifestGeneration = generation
+			v.ManifestGeneration = result.Generation
 			v.LastSyncedAt = &now
 			if err := config.Save(cfg); err != nil {
 				return fmt.Errorf("pulled, but failed to record the sync locally: %w", err)
 			}
 
-			fmt.Println(color.GreenString("Pulled %d file(s) into vault %q.", count, name))
+			for _, skipped := range result.Skipped {
+				fmt.Println(color.YellowString("Skipped %s", skipped))
+			}
+			fmt.Println(color.GreenString("Pulled %d file(s) into vault %q.", result.Files, name))
+			if len(result.Skipped) > 0 {
+				fmt.Println(color.YellowString("%d file(s) could not be stored on this computer; they are still safe on the server.", len(result.Skipped)))
+			}
 			return nil
 		},
 	}

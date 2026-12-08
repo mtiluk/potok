@@ -56,7 +56,7 @@ func NewPushCmd() *cobra.Command {
 				return errors.New(color.RedString("Refusing the server's key derivation settings for vault %q: %v", name, err))
 			}
 
-			generation, count, err := pushVaultFiles(client, name, v.Path, key, v.ManifestGeneration)
+			result, err := pushVaultFiles(client, name, v.Path, key, v.ManifestGeneration)
 			if err != nil {
 				if errors.Is(err, transport.ErrConflict) || errors.Is(err, ErrRollback) {
 					return errors.New(color.RedString(err.Error()))
@@ -65,13 +65,16 @@ func NewPushCmd() *cobra.Command {
 			}
 
 			now := time.Now()
-			v.ManifestGeneration = generation
+			v.ManifestGeneration = result.Generation
 			v.LastSyncedAt = &now
 			if err := config.Save(cfg); err != nil {
 				return fmt.Errorf("pushed, but failed to record the sync locally: %w", err)
 			}
 
-			fmt.Println(color.GreenString("Pushed %d file(s) from vault %q.", count, name))
+			for _, w := range result.Warnings {
+				fmt.Println(color.YellowString("Warning: %s", w))
+			}
+			fmt.Println(color.GreenString("Pushed %d file(s) from vault %q.", result.Files, name))
 			return nil
 		},
 	}

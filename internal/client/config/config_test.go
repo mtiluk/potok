@@ -126,15 +126,15 @@ func TestValidate(t *testing.T) {
 		wantErr bool
 	}{
 		"zero value":          {cfg: Config{}},
-		"valid":               {cfg: Config{ServerURL: "http://localhost:8080", Vaults: []Vault{{Name: "notes", Path: "/home/user/notes"}}}},
+		"valid":               {cfg: Config{ServerURL: "http://localhost:8080", Vaults: []Vault{{Name: "notes", Path: absPath("home", "user", "notes")}}}},
 		"bad scheme":          {cfg: Config{ServerURL: "ftp://example.com"}, wantErr: true},
 		"no host":             {cfg: Config{ServerURL: "https://"}, wantErr: true},
 		"relative path":       {cfg: Config{Vaults: []Vault{{Name: "notes", Path: "notes"}}}, wantErr: true},
-		"duplicate names":     {cfg: Config{Vaults: []Vault{{Name: "a", Path: "/a"}, {Name: "a", Path: "/b"}}}, wantErr: true},
-		"empty name":          {cfg: Config{Vaults: []Vault{{Name: "", Path: "/a"}}}, wantErr: true},
-		"name with space":     {cfg: Config{Vaults: []Vault{{Name: "my notes", Path: "/a"}}}, wantErr: true},
-		"name with separator": {cfg: Config{Vaults: []Vault{{Name: "work/notes", Path: "/a"}}}, wantErr: true},
-		"name starts with -":  {cfg: Config{Vaults: []Vault{{Name: "-force", Path: "/a"}}}, wantErr: true},
+		"duplicate names":     {cfg: Config{Vaults: []Vault{{Name: "a", Path: absPath("a")}, {Name: "a", Path: absPath("b")}}}, wantErr: true},
+		"empty name":          {cfg: Config{Vaults: []Vault{{Name: "", Path: absPath("a")}}}, wantErr: true},
+		"name with space":     {cfg: Config{Vaults: []Vault{{Name: "my notes", Path: absPath("a")}}}, wantErr: true},
+		"name with separator": {cfg: Config{Vaults: []Vault{{Name: "work/notes", Path: absPath("a")}}}, wantErr: true},
+		"name starts with -":  {cfg: Config{Vaults: []Vault{{Name: "-force", Path: absPath("a")}}}, wantErr: true},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -148,10 +148,10 @@ func TestValidate(t *testing.T) {
 func TestAddVault(t *testing.T) {
 	cfg := &Config{}
 
-	if err := cfg.AddVault(Vault{Name: "notes", Path: "/home/user/notes"}); err != nil {
+	if err := cfg.AddVault(Vault{Name: "notes", Path: absPath("home", "user", "notes")}); err != nil {
 		t.Fatalf("AddVault() = %v", err)
 	}
-	if err := cfg.AddVault(Vault{Name: "notes", Path: "/elsewhere"}); err == nil {
+	if err := cfg.AddVault(Vault{Name: "notes", Path: absPath("elsewhere")}); err == nil {
 		t.Error("AddVault() = nil, want an error for a duplicate name")
 	}
 	if err := cfg.AddVault(Vault{Name: "work", Path: "relative"}); err == nil {
@@ -163,7 +163,7 @@ func TestAddVault(t *testing.T) {
 }
 
 func TestRemoveVault(t *testing.T) {
-	cfg := &Config{Vaults: []Vault{{Name: "notes", Path: "/a"}, {Name: "work", Path: "/b"}}}
+	cfg := &Config{Vaults: []Vault{{Name: "notes", Path: absPath("a")}, {Name: "work", Path: absPath("b")}}}
 
 	if !cfg.RemoveVault("notes") {
 		t.Error("RemoveVault(notes) = false, want true")
@@ -177,7 +177,7 @@ func TestRemoveVault(t *testing.T) {
 }
 
 func TestVaultReturnsPointer(t *testing.T) {
-	cfg := &Config{Vaults: []Vault{{Name: "notes", Path: "/a"}}}
+	cfg := &Config{Vaults: []Vault{{Name: "notes", Path: absPath("a")}}}
 
 	v, ok := cfg.Vault("notes")
 	if !ok {
@@ -204,4 +204,14 @@ func TestDirPrecedence(t *testing.T) {
 	if got, _ := Dir(); got != filepath.Join("/xdg", "potok") {
 		t.Errorf("Dir() = %q, want $XDG_CONFIG_HOME/potok", got)
 	}
+}
+
+// absPath builds an absolute path that is valid on this OS, such as
+// /home/user/notes or C:\home\user\notes.
+func absPath(elem ...string) string {
+	root := string(filepath.Separator)
+	if runtime.GOOS == "windows" {
+		root = `C:\`
+	}
+	return filepath.Join(append([]string{root}, elem...)...)
 }
