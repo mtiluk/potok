@@ -47,6 +47,7 @@ func newTestEnv(t *testing.T) testEnv {
 
 	dataDir := t.TempDir()
 	handler := httpapi.NewHandler(s, *blobstore.New(dataDir))
+	handler.SetPruneGrace(-1) // prune immediately, so tests can see it
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", handler.Health)
 	mux.HandleFunc("POST /register", handler.Register)
@@ -98,7 +99,13 @@ func vaultKey(t *testing.T, client *transport.Client, vaultName, passphrase stri
 
 func pushVault(t *testing.T, client *transport.Client, vaultName, vaultPath, passphrase string) int64 {
 	t.Helper()
-	result, err := pushVaultFiles(client, vaultName, vaultPath, vaultKey(t, client, vaultName, passphrase), 0)
+	key := vaultKey(t, client, vaultName, passphrase)
+	// Push as a device that is up to date with the server.
+	current, err := client.CurrentManifestGeneration(vaultName)
+	if err != nil {
+		t.Fatalf("CurrentManifestGeneration: %v", err)
+	}
+	result, err := pushVaultFiles(client, vaultName, vaultPath, key, current)
 	if err != nil {
 		t.Fatalf("pushVaultFiles: %v", err)
 	}
@@ -119,7 +126,7 @@ func pullVault(client *transport.Client, vaultName, destPath, passphrase string)
 		return err
 	}
 
-	_, err = pullVaultFiles(client, vaultName, destPath, key, 0)
+	_, err = pullVaultFiles(client, vaultName, destPath, key, 0, nil)
 	if errors.Is(err, errNoManifest) {
 		return nil
 	}

@@ -196,3 +196,36 @@ func (c *Client) PutManifest(vaultName string, expectedGeneration int64, ciphert
 
 	return out.Generation, nil
 }
+
+type pruneRequest struct {
+	ExpectedGeneration int64    `json:"expected_generation"`
+	Keep               []string `json:"keep"`
+}
+
+type pruneResponse struct {
+	Pruned int `json:"pruned"`
+}
+
+// PruneBlobs asks the server to delete the vault's blobs that are not in keep.
+// The server only does so while the manifest is still at generation, and it
+// keeps recently uploaded blobs regardless. It returns how many were deleted.
+func (c *Client) PruneBlobs(vaultName string, generation int64, keep []string) (int, error) {
+	if keep == nil {
+		keep = []string{}
+	}
+	var out pruneResponse
+	response, err := c.RequestJSONBody(http.MethodPost, "/vaults/"+vaultName+"/prune", pruneRequest{
+		ExpectedGeneration: generation,
+		Keep:               keep,
+	}, &out)
+	if err != nil {
+		return 0, err
+	}
+	if response.StatusCode == http.StatusConflict {
+		return 0, ErrConflict
+	}
+	if response.StatusCode != http.StatusOK {
+		return 0, fmt.Errorf("failed to prune blobs: %s", response.Status)
+	}
+	return out.Pruned, nil
+}

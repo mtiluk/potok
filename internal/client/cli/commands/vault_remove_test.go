@@ -101,3 +101,18 @@ func TestVaultRemoveFailsWhenNotInitialised(t *testing.T) {
 		t.Errorf("error = %q, want the not-initialised message", err)
 	}
 }
+
+func TestVaultRemoveDeletesSyncState(t *testing.T) {
+	setupVaultRemove(t)
+	saveConfigWithVault(t)
+	if err := saveSyncState("notes", syncState{Generation: 1, Files: map[string]string{}}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := executeCmd(t, NewVaultRemoveCmd(), "notes"); err != nil {
+		t.Fatalf("vault-remove: %v", err)
+	}
+	if st, err := loadSyncState("notes"); err != nil || st != nil {
+		t.Errorf("sync state after vault-remove = %+v, %v; want none", st, err)
+	}
+}
