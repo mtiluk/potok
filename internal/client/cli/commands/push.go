@@ -1,19 +1,15 @@
 package commands
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
+	"time"
 
 	"github.com/fatih/color"
 	"github.com/mtiluk/potok/internal/client/config"
 	"github.com/mtiluk/potok/internal/client/crypto"
 	"github.com/mtiluk/potok/internal/client/secrets"
 	"github.com/mtiluk/potok/internal/client/transport"
-	"github.com/mtiluk/potok/internal/client/vault"
-	"github.com/mtiluk/potok/internal/protocol"
 	"github.com/spf13/cobra"
 )
 
@@ -60,60 +56,22 @@ func NewPushCmd() *cobra.Command {
 				return errors.New(color.RedString("Refusing the server's key derivation settings for vault %q: %v", name, err))
 			}
 
-			files, err := vault.ScanVault(v.Path)
+			generation, count, err := pushVaultFiles(client, name, v.Path, key, v.ManifestGeneration)
 			if err != nil {
-				return fmt.Errorf("failed to scan vault: %w", err)
-			}
-
-			manifest := protocol.Manifest{Files: make([]protocol.ManifestFile, 0, len(files))}
-
-			for _, f := range files {
-				plaintext, err := os.ReadFile(filepath.Join(v.Path, f.Path))
-				if err != nil {
-					return fmt.Errorf("failed to read %s: %w", f.Path, err)
-				}
-
-				ciphertext, err := crypto.Encrypt(key, plaintext)
-				if err != nil {
-					return fmt.Errorf("failed to encrypt %s: %w", f.Path, err)
-				}
-
-				blobID, err := client.UploadBlob(name, ciphertext)
-				if err != nil {
-					return fmt.Errorf("failed to upload %s: %w", f.Path, err)
-				}
-
-				manifest.Files = append(manifest.Files, protocol.ManifestFile{
-					Path:    f.Path,
-					BlobID:  blobID,
-					Size:    f.Size,
-					ModTime: f.ModTime,
-				})
-			}
-
-			manifestJSON, err := json.Marshal(manifest)
-			if err != nil {
-				return fmt.Errorf("failed to encode manifest: %w", err)
-			}
-
-			manifestCiphertext, err := crypto.Encrypt(key, manifestJSON)
-			if err != nil {
-				return fmt.Errorf("failed to encrypt manifest: %w", err)
-			}
-
-			generation, err := client.CurrentManifestGeneration(name)
-			if err != nil {
-				return err
-			}
-
-			if err := client.PutManifest(name, generation, manifestCiphertext); err != nil {
-				if errors.Is(err, transport.ErrConflict) {
-					return errors.New(color.RedString(transport.ErrConflict.Error()))
+				if errors.Is(err, transport.ErrConflict) || errors.Is(err, ErrRollback) {
+					return errors.New(color.RedString(err.Error()))
 				}
 				return err
 			}
 
-			fmt.Println(color.GreenString("Pushed %d file(s) from vault %q.", len(files), name))
+			now := time.Now()
+			v.ManifestGeneration = generation
+			v.LastSyncedAt = &now
+			if err := config.Save(cfg); err != nil {
+				return fmt.Errorf("pushed, but failed to record the sync locally: %w", err)
+			}
+
+			fmt.Println(color.GreenString("Pushed %d file(s) from vault %q.", count, name))
 			return nil
 		},
 	}

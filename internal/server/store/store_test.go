@@ -294,3 +294,28 @@ func TestLegacyVaultKeepsOriginalKDFParams(t *testing.T) {
 			got.KDFTime, got.KDFMemoryKiB, got.KDFThreads)
 	}
 }
+
+func TestCreateFirstAdmin(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	if has, err := s.HasUsers(ctx); err != nil || has {
+		t.Fatalf("HasUsers on an empty store = %v, %v", has, err)
+	}
+	admin, err := s.CreateFirstAdmin(ctx, "admin@example.com", "hunter2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !admin.IsAdmin {
+		t.Error("first admin is not an admin")
+	}
+	if has, _ := s.HasUsers(ctx); !has {
+		t.Error("HasUsers = false after creating a user")
+	}
+	if _, err := s.CreateFirstAdmin(ctx, "second@example.com", "hunter2"); err != ErrUsersExist {
+		t.Errorf("second CreateFirstAdmin error = %v, want ErrUsersExist", err)
+	}
+	if u, err := s.CreateUser(ctx, "member@example.com", "hunter2"); err != nil || u.IsAdmin {
+		t.Errorf("CreateUser = admin %v, err %v; want a non-admin", u.IsAdmin, err)
+	}
+}

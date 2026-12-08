@@ -25,6 +25,7 @@ const (
 )
 
 var ErrUserExists = fmt.Errorf("user already exists")
+var ErrUsersExist = fmt.Errorf("users already exist")
 var ErrUserNotFound = fmt.Errorf("user not found")
 var ErrVaultNotFound = fmt.Errorf("vault not found")
 var ErrVaultExists = fmt.Errorf("vault already exists")
@@ -179,7 +180,28 @@ func (s *Store) DeleteVault(ctx context.Context, userID, name string) (bool, err
 	return n > 0, nil
 }
 
+// CreateUser creates a regular (non-admin) user.
 func (s *Store) CreateUser(ctx context.Context, email, password string) (User, error) {
+	return s.createUser(ctx, email, password, false)
+}
+
+// CreateFirstAdmin creates an admin user, but only if there are no users yet.
+// The check and the insert are one statement, so two concurrent calls cannot
+// both succeed. It returns ErrUsersExist if any user already exists.
+func (s *Store) CreateFirstAdmin(ctx context.Context, email, password string) (User, error) {
+	return s.createUser(ctx, email, password, true)
+}
+
+// HasUsers reports whether any user exists.
+func (s *Store) HasUsers(ctx context.Context) (bool, error) {
+	var exists bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users)`).Scan(&exists); err != nil {
+		return false, fmt.Errorf("store: has users: %w", err)
+	}
+	return exists, nil
+}
+
+func (s *Store) createUser(ctx context.Context, email, password string, firstAdmin bool) (User, error) {
 	email = strings.ToLower(email)
 
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
@@ -199,17 +221,28 @@ func (s *Store) CreateUser(ctx context.Context, email, password string) (User, e
 		APIKey:       key,
 	}
 
-	err = s.db.QueryRowContext(ctx, `
+	query := `
 		INSERT INTO users (id, email, password_hash, api_key_hash)
 		VALUES (?, ?, ?, ?)
 		ON CONFLICT (email) DO NOTHING
-		RETURNING id, email, is_admin, created_at`,
+		RETURNING id, email, is_admin, created_at`
+	noRows := ErrUserExists
+	if firstAdmin {
+		query = `
+		INSERT INTO users (id, email, password_hash, api_key_hash, is_admin)
+		SELECT ?, ?, ?, ?, 1
+		WHERE NOT EXISTS (SELECT 1 FROM users)
+		RETURNING id, email, is_admin, created_at`
+		noRows = ErrUsersExist
+	}
+
+	err = s.db.QueryRowContext(ctx, query,
 		user.ID, user.Email, user.PasswordHash, auth.HashAPIKey(key),
 	).Scan(&user.ID, &user.Email, &user.IsAdmin, &user.CreatedAt)
 
 	if err != nil {
 		if err == sql.ErrNoRows {
-			return User{}, ErrUserExists
+			return User{}, noRows
 		}
 
 		return User{}, fmt.Errorf("store: create user: %w", err)
