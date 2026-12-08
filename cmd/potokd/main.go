@@ -53,6 +53,7 @@ func main() {
 	nethttp.Handle("POST /vaults/{name}/prune", handler.APIKeyAuth(nethttp.HandlerFunc(handler.PruneBlobs)))
 	nethttp.Handle("PUT /vaults/{name}/manifest", handler.APIKeyAuth(nethttp.HandlerFunc(handler.PutManifest)))
 	nethttp.Handle("GET /vaults/{name}/manifest", handler.APIKeyAuth(nethttp.HandlerFunc(handler.GetManifest)))
+	nethttp.Handle("PUT /vaults/{name}/kdf", handler.APIKeyAuth(nethttp.HandlerFunc(handler.RekeyVault)))
 	nethttp.Handle("GET /me", handler.APIKeyAuth(nethttp.HandlerFunc(handler.Me)))
 	log.Fatal(httpapi.NewServer(cfg.Addr, nethttp.DefaultServeMux).ListenAndServe())
 }

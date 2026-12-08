@@ -151,6 +151,37 @@ type pushResult struct {
 // behind it (rollback) or ahead of it (another device pushed; pull first).
 // Afterwards it asks the server to delete blobs nothing refers to any more.
 func pushVaultFiles(client *transport.Client, name, root string, key []byte, lastSeen int64) (pushResult, error) {
+	return pushWith(client, name, root, key, key, nil, lastSeen)
+}
+
+// newKDF is the key derivation a re-keying push moves the vault to.
+type newKDF struct {
+	salt   []byte
+	params crypto.KDFParams
+}
+
+// rekeyVaultFiles pushes the vault like pushVaultFiles, but encrypted under a
+// key derived from passphrase with a fresh salt and crypto.DefaultKDFParams.
+// The server switches the vault's salt, parameters and manifest in one step.
+// Every file is uploaded again, and the blobs under the old key are pruned.
+func rekeyVaultFiles(client *transport.Client, name, root string, oldKey, passphrase []byte, lastSeen int64) (pushResult, error) {
+	salt, err := crypto.NewSalt()
+	if err != nil {
+		return pushResult{}, err
+	}
+	params := crypto.DefaultKDFParams
+	newKey, err := crypto.DeriveKey(passphrase, salt, params)
+	if err != nil {
+		return pushResult{}, err
+	}
+	return pushWith(client, name, root, oldKey, newKey, &newKDF{salt: salt, params: params}, lastSeen)
+}
+
+// pushWith reads the current manifest with readKey and encrypts everything it
+// uploads with writeKey. When rekey is set the keys differ, so nothing on the
+// server can be reused, and the manifest is committed with the new settings.
+func pushWith(client *transport.Client, name, root string, readKey, writeKey []byte, rekey *newKDF, lastSeen int64) (pushResult, error) {
+	key := writeKey
 	generation, err := client.CurrentManifestGeneration(name)
 	if err != nil {
 		return pushResult{}, err
@@ -167,7 +198,7 @@ func pushVaultFiles(client *transport.Client, name, root string, key []byte, las
 	var remote protocol.Manifest
 	if generation > 0 {
 		var found bool
-		remote, _, found, err = fetchManifest(client, name, key, lastSeen)
+		remote, _, found, err = fetchManifest(client, name, readKey, lastSeen)
 		if err != nil {
 			return pushResult{}, err
 		}
@@ -177,7 +208,7 @@ func pushVaultFiles(client *transport.Client, name, root string, key []byte, las
 	}
 	reuse := make(map[string]string, len(remote.Files))
 	for _, f := range remote.Files {
-		if f.Hash != "" {
+		if f.Hash != "" && rekey == nil {
 			reuse[f.Hash] = f.BlobID
 		}
 	}
@@ -264,10 +295,18 @@ func pushVaultFiles(client *transport.Client, name, root string, key []byte, las
 				dropped = append(dropped, f.Path)
 				continue
 			}
-			if !have[f.Path] {
-				manifest.Files = append(manifest.Files, f)
-				have[f.Path] = true
+			if have[f.Path] {
+				continue
 			}
+			if rekey != nil {
+				// Its blob is under the old key; re-encrypt it.
+				f.BlobID, err = reencryptBlob(client, name, f.BlobID, readKey, writeKey)
+				if err != nil {
+					return pushResult{}, fmt.Errorf("failed to re-encrypt %s: %w", f.Path, err)
+				}
+			}
+			manifest.Files = append(manifest.Files, f)
+			have[f.Path] = true
 		}
 	}
 
@@ -280,7 +319,12 @@ func pushVaultFiles(client *transport.Client, name, root string, key []byte, las
 		return pushResult{}, fmt.Errorf("failed to encrypt manifest: %w", err)
 	}
 
-	newGeneration, err := client.PutManifest(name, generation, manifestCiphertext)
+	var newGeneration int64
+	if rekey != nil {
+		newGeneration, err = client.RekeyVault(name, rekey.salt, rekey.params, generation, manifestCiphertext)
+	} else {
+		newGeneration, err = client.PutManifest(name, generation, manifestCiphertext)
+	}
 	if errors.Is(err, transport.ErrConflict) {
 		return pushResult{}, fmt.Errorf("%w (another device pushed while this push was running)", ErrBehind)
 	}
@@ -318,6 +362,24 @@ func pushVaultFiles(client *transport.Client, name, root string, key []byte, las
 	}
 
 	return result, nil
+}
+
+// reencryptBlob downloads a blob, decrypts it with oldKey, and uploads it
+// encrypted with newKey, returning the new blob's ID.
+func reencryptBlob(client *transport.Client, name, blobID string, oldKey, newKey []byte) (string, error) {
+	ciphertext, err := client.DownloadBlob(name, blobID)
+	if err != nil {
+		return "", err
+	}
+	plaintext, err := crypto.Decrypt(oldKey, ciphertext)
+	if err != nil {
+		return "", err
+	}
+	ciphertext, err = crypto.Encrypt(newKey, plaintext)
+	if err != nil {
+		return "", err
+	}
+	return client.UploadBlob(name, ciphertext)
 }
 
 // pullResult is what pullVaultFiles reports back.

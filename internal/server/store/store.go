@@ -404,12 +404,20 @@ func (s *Store) GetManifest(ctx context.Context, vaultID string) (Manifest, erro
 }
 
 func (s *Store) PutManifest(ctx context.Context, vaultID string, expectedGeneration int64, ciphertext []byte) (Manifest, error) {
+	return putManifest(ctx, s.db, vaultID, expectedGeneration, ciphertext)
+}
+
+type queryRower interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+func putManifest(ctx context.Context, q queryRower, vaultID string, expectedGeneration int64, ciphertext []byte) (Manifest, error) {
 	newGeneration := expectedGeneration + 1
 	var m Manifest
 	var err error
 
 	if expectedGeneration == 0 {
-		err = s.db.QueryRowContext(ctx, `
+		err = q.QueryRowContext(ctx, `
 			INSERT INTO manifests (vault_id, generation, ciphertext)
 			VALUES (?, ?, ?)
 			ON CONFLICT (vault_id) DO NOTHING
@@ -417,7 +425,7 @@ func (s *Store) PutManifest(ctx context.Context, vaultID string, expectedGenerat
 			vaultID, newGeneration, ciphertext,
 		).Scan(&m.VaultID, &m.Generation, &m.Ciphertext, &m.UpdatedAt)
 	} else {
-		err = s.db.QueryRowContext(ctx, `
+		err = q.QueryRowContext(ctx, `
 			UPDATE manifests
 			SET generation = ?, ciphertext = ?, updated_at = CURRENT_TIMESTAMP
 			WHERE vault_id = ? AND generation = ?
@@ -432,6 +440,49 @@ func (s *Store) PutManifest(ctx context.Context, vaultID string, expectedGenerat
 		}
 
 		return Manifest{}, fmt.Errorf("store: put manifest: %w", err)
+	}
+	return m, nil
+}
+
+// KDF is a vault's key derivation salt and Argon2id parameters.
+type KDF struct {
+	Salt      []byte
+	Time      uint32
+	MemoryKiB uint32
+	Threads   uint8
+}
+
+// RekeyVault switches the vault to new key derivation settings and, in the
+// same transaction, replaces the manifest with one encrypted under the new
+// key. Like PutManifest it fails with ErrManifestConflict unless the manifest
+// is still at expectedGeneration, so the salt and the manifest always match.
+func (s *Store) RekeyVault(ctx context.Context, vaultID string, kdf KDF, expectedGeneration int64, ciphertext []byte) (Manifest, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("store: rekey vault: %w", err)
+	}
+	defer tx.Rollback()
+
+	m, err := putManifest(ctx, tx, vaultID, expectedGeneration, ciphertext)
+	if err != nil {
+		return Manifest{}, err
+	}
+
+	res, err := tx.ExecContext(ctx, `
+		UPDATE vaults
+		SET kdf_salt = ?, kdf_time = ?, kdf_memory_kib = ?, kdf_threads = ?, updated_at = ?
+		WHERE id = ?`,
+		kdf.Salt, kdf.Time, kdf.MemoryKiB, kdf.Threads, time.Now().UTC(), vaultID,
+	)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("store: rekey vault: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return Manifest{}, ErrVaultNotFound
+	}
+
+	if err := tx.Commit(); err != nil {
+		return Manifest{}, fmt.Errorf("store: rekey vault: %w", err)
 	}
 	return m, nil
 }

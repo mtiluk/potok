@@ -229,3 +229,37 @@ func (c *Client) PruneBlobs(vaultName string, generation int64, keep []string) (
 	}
 	return out.Pruned, nil
 }
+
+type rekeyRequest struct {
+	KDFSalt            []byte `json:"kdf_salt"`
+	KDFTime            uint32 `json:"kdf_time"`
+	KDFMemoryKiB       uint32 `json:"kdf_memory_kib"`
+	KDFThreads         uint8  `json:"kdf_threads"`
+	ExpectedGeneration int64  `json:"expected_generation"`
+	Ciphertext         string `json:"ciphertext"`
+}
+
+// RekeyVault switches the vault to a new salt and key derivation parameters
+// and replaces its manifest with one encrypted under the new key, if the
+// server is still at expectedGeneration. It returns the new generation.
+func (c *Client) RekeyVault(vaultName string, salt []byte, p crypto.KDFParams, expectedGeneration int64, ciphertext []byte) (int64, error) {
+	var out manifestPutResponse
+	response, err := c.RequestJSONBody(http.MethodPut, "/vaults/"+vaultName+"/kdf", rekeyRequest{
+		KDFSalt:            salt,
+		KDFTime:            p.Time,
+		KDFMemoryKiB:       p.MemoryKiB,
+		KDFThreads:         p.Threads,
+		ExpectedGeneration: expectedGeneration,
+		Ciphertext:         base64.StdEncoding.EncodeToString(ciphertext),
+	}, &out)
+	if err != nil {
+		return 0, err
+	}
+	if response.StatusCode == http.StatusConflict {
+		return 0, ErrConflict
+	}
+	if response.StatusCode != http.StatusOK {
+		return 0, fmt.Errorf("failed to re-key vault: %s", response.Status)
+	}
+	return out.Generation, nil
+}

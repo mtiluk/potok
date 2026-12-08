@@ -61,6 +61,27 @@ type KDFParams struct {
 	Threads   uint8
 }
 
+// DefaultKDFParams are the settings vaults get when created or re-keyed: the
+// RFC 9106 second recommended option (t=3, m=64 MiB, p=4).
+var DefaultKDFParams = KDFParams{Time: 3, MemoryKiB: 64 * 1024, Threads: 4}
+
+// NeedsUpgrade reports whether a vault's key derivation is heavy enough that
+// it should be re-keyed with DefaultKDFParams: vaults created before
+// per-vault parameters need 2 GiB of memory to unlock, which phones and small
+// machines do not have.
+func (p KDFParams) NeedsUpgrade() bool {
+	return p.MemoryKiB > 1024*1024
+}
+
+// NewSalt returns a fresh random salt for DeriveKey.
+func NewSalt() ([]byte, error) {
+	salt := make([]byte, minSaltLen)
+	if _, err := rand.Read(salt); err != nil {
+		return nil, fmt.Errorf("crypto: generate salt: %w", err)
+	}
+	return salt, nil
+}
+
 // Bounds on parameters the client will accept from the server. The lower
 // bounds stop a malicious server from weakening the key derivation so it can
 // brute-force passphrases from what the client then uploads; the upper bounds

@@ -70,3 +70,20 @@ func TestEncryptDecryptRoundTrip(t *testing.T) {
 		t.Fatal("Decrypt with the wrong key succeeded")
 	}
 }
+
+func TestNeedsUpgrade(t *testing.T) {
+	legacy := KDFParams{Time: 1, MemoryKiB: 2 * 1024 * 1024, Threads: 4}
+	if !legacy.NeedsUpgrade() {
+		t.Error("2 GiB legacy params should need an upgrade")
+	}
+	if DefaultKDFParams.NeedsUpgrade() {
+		t.Error("default params should not need an upgrade")
+	}
+	salt, err := NewSalt()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DeriveKey([]byte("pw"), salt, DefaultKDFParams); err != nil {
+		t.Errorf("default params with NewSalt rejected: %v", err)
+	}
+}
